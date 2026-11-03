@@ -4,3 +4,10 @@ captures/
 Excavator_Bucket-*/
 *.pt
 *.npy
+captures_*/
+markers/
+bucket_mask*.png
+Bucket-*/
+Limestone-*/
+aruco_*.png
+color_*.png

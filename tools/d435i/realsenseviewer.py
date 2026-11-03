@@ -6,8 +6,8 @@ import pyrealsense2 as rs
 from ultralytics import YOLO
 
 WIDTH, HEIGHT, FPS = 640, 480, 30
-MODEL_PATH = "/home/sw/TestD435i/runs/detect/runs/excavator_bucket-4/weights/best.pt"
-CONF = 0.5  # minimum detection confidence
+MODEL_PATH = "runs/segment/runs/limestone-seg-v6-ft-2/weights/best.pt"
+CONF = 0.6  # minimum detection confidence
 
 model = YOLO(MODEL_PATH)
 
@@ -46,11 +46,28 @@ def box_distance(depth_raw, x1, y1, x2, y2):
     valid = roi[roi > 0]
     return float(np.median(valid)) * depth_scale if valid.size else 0.0
 
+def mask_distance(depth_raw, mask):
+    """Median depth (m) over the segmented pixels only."""
+    valid = depth_raw[(mask > 0) & (depth_raw > 0)]
+    return float(np.median(valid)) * depth_scale if valid.size else 0.0
+
+def bucket_depth_view(depth_raw, mask):
+    """Colorize depth only inside the mask, stretched to the bucket's own depth range."""
+    view = np.zeros((HEIGHT, WIDTH, 3), np.uint8)
+    inside = (mask > 0) & (depth_raw > 0)
+    if inside.any():
+        lo, hi = np.percentile(depth_raw[inside], (2, 98))
+        norm = np.clip((depth_raw.astype(np.float32) - lo) / max(hi - lo, 1) * 255, 0, 255)
+        heat = cv2.applyColorMap(norm.astype(np.uint8), cv2.COLORMAP_TURBO)
+        view[inside] = heat[inside]
+    return view
+
 cv2.namedWindow("RealSense", cv2.WINDOW_AUTOSIZE)
 cv2.setMouseCallback("RealSense", on_mouse)
 
 use_filters = True
 use_detection = True
+bucket_only = True   # right panel: depth only on the segmented bucket
 prev = time.time()
 
 try:
@@ -70,19 +87,44 @@ try:
         depth_raw = np.asanyarray(depth_frame.get_data())
         depth_color = np.asanyarray(colorizer.colorize(depth_frame).get_data())
 
-        # Detect excavator buckets on the clean color image (before anything is drawn on it)
+        # Detect + segment buckets on the clean color image (before anything is drawn on it)
+        detections = []   # (outline or None, box, label)
+        bucket_mask = np.zeros((HEIGHT, WIDTH), np.uint8)
         if use_detection:
             result = model.predict(color, conf=CONF, device=0, verbose=False)[0]
-            for box in result.boxes:
+            outlines = result.masks.xy if result.masks is not None else [None] * len(result.boxes)
+            for box, outline in zip(result.boxes, outlines):
                 x1, y1, x2, y2 = map(int, box.xyxy[0])
                 conf = float(box.conf[0])
                 name = model.names[int(box.cls[0])]
-                d = box_distance(depth_raw, x1, y1, x2, y2)
+                if outline is not None and len(outline) >= 3:
+                    outline = outline.astype(np.int32)
+                    obj = np.zeros_like(bucket_mask)
+                    cv2.fillPoly(obj, [outline], 1)
+                    bucket_mask |= obj
+                    d = mask_distance(depth_raw, obj)
+                else:
+                    outline = None
+                    d = box_distance(depth_raw, x1, y1, x2, y2)
                 text = f"{name} {conf:.2f}  {d:.2f} m" if d > 0 else f"{name} {conf:.2f}  no depth"
-                for img in (color, depth_color):
+                detections.append((outline, (x1, y1, x2, y2), text))
+
+            if bucket_only:
+                depth_color = bucket_depth_view(depth_raw, bucket_mask)
+
+            # Tint the segmented pixels on the color image
+            tint = color.copy()
+            tint[bucket_mask > 0] = (0, 165, 255)
+            color = cv2.addWeighted(tint, 0.35, color, 0.65, 0)
+
+        for outline, (x1, y1, x2, y2), text in detections:
+            for img in (color, depth_color):
+                if outline is not None:
+                    cv2.polylines(img, [outline], True, (0, 165, 255), 2)
+                else:
                     cv2.rectangle(img, (x1, y1), (x2, y2), (0, 165, 255), 2)
-                    cv2.putText(img, text, (x1, max(y1 - 8, 15)), cv2.FONT_HERSHEY_SIMPLEX,
-                                0.6, (0, 165, 255), 2)
+                cv2.putText(img, text, (x1, max(y1 - 8, 15)), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.6, (0, 165, 255), 2)
 
         # Distance at the mouse position
         x, y = mouse
@@ -96,7 +138,8 @@ try:
         fps = 1.0 / (now - prev)
         prev = now
         cv2.putText(color, f"FPS: {fps:.1f}  filters: {'on' if use_filters else 'off'}"
-                           f"  detect: {'on' if use_detection else 'off'}",
+                           f"  detect: {'on' if use_detection else 'off'}"
+                           f"  depth: {'bucket' if bucket_only else 'full'}",
                     (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
 
         view = np.hstack((color, depth_color))
@@ -109,6 +152,8 @@ try:
             use_filters = not use_filters
         elif key == ord("d"):              # d: toggle detection
             use_detection = not use_detection
+        elif key == ord("b"):              # b: bucket-only depth vs full depth
+            bucket_only = not bucket_only
         elif key == ord("s"):              # s: save snapshot
             stamp = time.strftime("%Y%m%d_%H%M%S")
             cv2.imwrite(f"color_{stamp}.png", np.asanyarray(color_frame.get_data()))
