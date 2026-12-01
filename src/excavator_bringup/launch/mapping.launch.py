@@ -1,8 +1,12 @@
 """One-time mapping run. Drive the pit once, save the map, never run this again.
 
     ros2 launch excavator_bringup mapping.launch.py
-    # drive the machine over the whole working area, then:
-    ros2 run nav2_map_server map_saver_cli -f ~/maps/pit_map
+    # drive the machine over the whole working area, then Ctrl-C
+
+The map saves itself: map_autosaver writes ~/maps/pit_map.{pgm,yaml} every 30 s
+and once more on Ctrl-C, then copies it to the laptop (send_to). That copy
+needs an SSH key on the laptop, set up once with ssh-copy-id; the result is in
+~/maps/send.log. send_to:=none saves without sending.
 
 Afterwards use navigation.launch.py, which localises against the saved map with
 AMCL instead of building a new one. Mapping once and localising thereafter
@@ -71,14 +75,30 @@ def generate_launch_description():
             "scan_topic": "/scan",
             "mode": "mapping",
             "resolution": 0.05,
-            "max_laser_range": 8.0,
+            "max_laser_range": 3.5,       # = depthimage_to_laserscan range_max; see sensors.launch.py
             "minimum_travel_distance": 0.2,
             "minimum_travel_heading": 0.2,
+        }],
+    )
+
+    autosaver = Node(
+        package="excavator_perception",
+        executable="map_autosaver",
+        name="map_autosaver",
+        output="screen",
+        parameters=[{
+            "map_path": LaunchConfiguration("map_path"),
+            "send_to": LaunchConfiguration("send_to"),
         }],
     )
 
     return LaunchDescription([
         DeclareLaunchArgument("use_ekf", default_value="true"),
         DeclareLaunchArgument("ekf_file", default_value=default_ekf),
-        description, sensors, odometry, ekf, slam,
+        DeclareLaunchArgument("map_path", default_value=os.path.expanduser("~/maps/pit_map"),
+                              description="Where the map is saved, without extension."),
+        DeclareLaunchArgument("send_to", default_value="sw@100.85.64.75",
+                              description="user@host the map is copied to when mapping ends "
+                                          "(the laptop, over Tailscale); none to not send."),
+        description, sensors, odometry, ekf, slam, autosaver,
     ])

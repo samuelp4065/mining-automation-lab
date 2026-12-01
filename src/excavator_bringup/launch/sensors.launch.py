@@ -43,6 +43,18 @@ def generate_launch_description():
     # to robot_localization alongside track odometry: wheels carry translation,
     # the gyro carries heading. Skid-steer yaw from tracks alone is unreliable
     # by construction.
+    # The D435i gyro has a bias of a few tenths of a degree per second. With no
+    # magnetometer, Madgwick integrates it straight into the heading (22 deg a
+    # minute on this unit). This node measures it whenever track odometry says
+    # the machine is still and subtracts it, so it needs track_odometry
+    # running -- both launch files that include this one start it.
+    gyro_bias = Node(
+        package="excavator_perception",
+        executable="gyro_bias_node",
+        name="gyro_bias",
+        output="screen",
+    )
+
     imu_filter = Node(
         package="imu_filter_madgwick",
         executable="imu_filter_madgwick_node",
@@ -54,7 +66,7 @@ def generate_launch_description():
             "world_frame": "enu",
         }],
         remappings=[
-            ("imu/data_raw", "/camera/camera/imu"),
+            ("imu/data_raw", "/imu/data_raw"),      # bias-corrected, from gyro_bias
             ("imu/data", "/imu/data"),
         ],
     )
@@ -67,7 +79,14 @@ def generate_launch_description():
         parameters=[{
             "output_frame": "camera_link_optical",
             "range_min": 0.30,      # D435i is blind closer than this
-            "range_max": 8.0,
+            # Not 8 m: the camera is pitched ~5 deg down at 0.56 m, so the scan
+            # rows reach the floor 5-8 m out and slam_toolbox maps it as a wall.
+            # 3.5 m stays clear of the floor even if the pitch is off by 2 deg.
+            # It also bounds the noise: measured scan jitter is ~5 cm at 2.2 m
+            # and grows with range squared (~14 cm at 3.5 m, ~40 cm at 6 m).
+            # The realsense spatial/temporal filters were tried and did not
+            # reduce it, so they are left off to save CPU.
+            "range_max": 3.5,
             "scan_height": scan_height,
             "scan_time": 0.033,
         }],
@@ -86,6 +105,7 @@ def generate_launch_description():
                         "into the scan, making open floor look like a wall.",
         ),
         realsense,
+        gyro_bias,
         imu_filter,
         depth_to_scan,
     ])

@@ -41,3 +41,7 @@ modules.order
 
 #Agents
 CLAUDE.md
+
+# Leader teleop: per-device calibration and recorded episodes stay on the Jetson
+tools/teleop/leader_calibration.json
+tools/teleop/data/

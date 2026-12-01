@@ -25,7 +25,7 @@ set to where the joints really are.
 
     python3 tools/actuators/actuator_teleop.py                    # resume from the saved positions
     python3 tools/actuators/actuator_teleop.py --step 2           # finer steps
-    python3 tools/actuators/actuator_teleop.py --reset --start 90 # forget the file, assume mid stroke
+    python3 tools/actuators/actuator_teleop.py --reset            # forget the file, assume mid travel
 """
 
 
@@ -39,40 +39,60 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src" / "excavator_control"))
 
+from excavator_control import arm_config  # noqa: E402
 from excavator_control.pca9685 import PCA9685, PCAServo  # noqa: E402
 
-BOOM_MAXMIN = (0, 180)
-ARM_MAXMIN = (0, 180)
-BUCKET_MAXMIN = (0, 180)
+# Stroke, travel limits, channels and the shared state file live in excavator_control.arm_config,
+# shared with the arm_controller ROS node, so the node and these tools cannot disagree about a limit
+# or about where the arm is.
+SERVO_RANGE = arm_config.SERVO_RANGE
+STROKE_MM = arm_config.STROKE_MM
+BOOM_MAXMIN = (arm_config.JOINTS["boom"].low, arm_config.JOINTS["boom"].high)
+ARM_MAXMIN = (arm_config.JOINTS["arm"].low, arm_config.JOINTS["arm"].high)
+BUCKET_MAXMIN = (arm_config.JOINTS["bucket"].low, arm_config.JOINTS["bucket"].high)
 
-STROKE_MM = 100.0
-
-# joint -> (extend key, retract key, PCA9685 channel, (min, max) angle)
+# joint -> (extend key, retract key, PCA9685 channel, (min, max) travel limit)
 JOINTS = {
-    "boom": ("u", "i", 0, BOOM_MAXMIN),
-    "arm": ("j", "k", 1, ARM_MAXMIN),
-    "bucket": ("n", "m", 2, BUCKET_MAXMIN),
+    "boom": ("u", "i", arm_config.JOINTS["boom"].channel, BOOM_MAXMIN),
+    "arm": ("j", "k", arm_config.JOINTS["arm"].channel, ARM_MAXMIN),
+    "bucket": ("n", "m", arm_config.JOINTS["bucket"].channel, BUCKET_MAXMIN),
 }
 
-# Next to this script, and listed in .gitignore: a checkout must never overwrite it with a stale
-# position, or the next key press drives from a place the arm isn't.
-STATE_FILE = Path(__file__).with_name("actuator_state.json")
+STATE_FILE = arm_config.STATE_FILE
 
 
-def angle_to_mm(angle, limits):
-    low, high = limits
+def angle_to_mm(angle):
+    """Rod extension for an angle. Measured over the whole stroke, not the joint's travel limits."""
+    low, high = SERVO_RANGE
     return (angle - low) / (high - low) * STROKE_MM
 
 
-def load_positions(start):
-    """Return ({joint: angle}, restored). Joints missing from the file get `start`."""
-    if not STATE_FILE.exists():
-        return {name: start for name in JOINTS}, False
+def midpoint(name):
+    low, high = JOINTS[name][3]
+    return (low + high) / 2
 
-    saved = json.loads(STATE_FILE.read_text())
+
+def starting_positions(start):
+    """{joint: angle} for when the real positions are unknown: `start`, or mid travel if None."""
     positions = {}
     for name, (_, _, _, (low, high)) in JOINTS.items():
-        angle = float(saved.get(name, start))
+        angle = midpoint(name) if start is None else start
+        if not low <= angle <= high:
+            sys.exit(f"--start {angle} is outside {name}'s travel {low}..{high}")
+        positions[name] = angle
+    return positions
+
+
+def load_positions(start):
+    """Return ({joint: angle}, restored). Joints missing from the file get `start`, or mid travel."""
+    if not STATE_FILE.exists():
+        return starting_positions(start), False
+
+    saved = json.loads(STATE_FILE.read_text())
+    defaults = starting_positions(start)
+    positions = {}
+    for name, (_, _, _, (low, high)) in JOINTS.items():
+        angle = float(saved.get(name, defaults[name]))
         if not low <= angle <= high:
             # Don't quietly clamp it: a bad saved value means the file no longer describes the arm.
             sys.exit(f"saved {name} angle {angle} is outside {low}..{high}; "
@@ -105,7 +125,7 @@ def read_key(settings):
 
 def status(positions, step, note=""):
     cells = "   ".join(
-        f"{name} {positions[name]:5.1f} ({angle_to_mm(positions[name], JOINTS[name][3]):5.1f}mm)"
+        f"{name} {positions[name]:5.1f} ({angle_to_mm(positions[name]):5.1f}mm)"
         for name in JOINTS
     )
     sys.stdout.write(f"\r  {cells}   step {step:4.1f}   {note:<24}")
@@ -115,15 +135,16 @@ def status(positions, step, note=""):
 def main(argv=None):
     p = argparse.ArgumentParser(description="Step the linear actuators from the keyboard.")
     p.add_argument("--step", type=float, default=5.0, help="degrees per key press (default 5)")
-    p.add_argument("--start", type=float, default=90.0,
-                   help="angle to assume when there is no saved file, or with --reset (default 90)")
+    p.add_argument("--start", type=float, default=None,
+                   help="angle to assume when there is no saved file, or with --reset "
+                        "(default: the middle of each joint's travel)")
     p.add_argument("--reset", action="store_true", help="ignore the saved file and use --start")
     p.add_argument("--bus", type=int, default=7)
     p.add_argument("--address", type=lambda s: int(s, 0), default=0x40)
     args = p.parse_args(argv)
 
     if args.reset:
-        positions, restored = {name: args.start for name in JOINTS}, False
+        positions, restored = starting_positions(args.start), False
     else:
         positions, restored = load_positions(args.start)
 
@@ -133,15 +154,15 @@ def main(argv=None):
         keymap[retract] = (name, -1)
 
     print(f"\n  {'restored from' if restored else 'no saved positions, assuming'} "
-          f"{STATE_FILE if restored else args.start}")
+          f"{STATE_FILE if restored else positions}")
     print("  u/i boom   j/k arm   n/m bucket   [ ] step   space release   q quit\n")
 
     pca = PCA9685(bus=args.bus, address=args.address, frequency=50)
     # No initial_angle: nothing is sent until the first key press, so starting the program never
     # moves anything.
     servos = {
-        name: PCAServo(pca, channel, min_angle=low, max_angle=high)
-        for name, (_, _, channel, (low, high)) in JOINTS.items()
+        name: PCAServo(pca, channel, min_angle=SERVO_RANGE[0], max_angle=SERVO_RANGE[1])
+        for name, (_, _, channel, _) in JOINTS.items()
     }
     settings = termios.tcgetattr(sys.stdin)
     step = args.step

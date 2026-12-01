@@ -61,10 +61,29 @@ class PCA9685:
         self._fd = os.open(f"/dev/i2c-{bus}", os.O_RDWR)
         fcntl.ioctl(self._fd, _I2C_SLAVE, address)
 
+        #: How many times recover() has found the chip reset and configured it again.
+        self.resets = 0
+        self._configure(frequency)
+
+    def _configure(self, frequency):
         self._write(_MODE1, _MODE1_AI | _MODE1_ALLCALL)
         self._write(_MODE2, _MODE2_OUTDRV)
         time.sleep(0.005)           # oscillator needs time after waking
         self.frequency = frequency
+
+    def recover(self):
+        """Configure the chip again if it has reset since it was set up. Returns True if it had.
+
+        A dip on VCC, such as when the LSS tracks or swingdrive start drawing current, resets the
+        chip to its power-on state: asleep, every output off, prescale 30 (~200 Hz). It still
+        acknowledges every write, so without this check a program goes on commanding actuators
+        that never get a pulse.
+        """
+        if not self._read(_MODE1) & _MODE1_SLEEP and self._read(_PRESCALE) == self._prescale:
+            return False
+        self.resets += 1
+        self._configure(self._hz)
+        return True
 
     def _write(self, register, *values):
         os.write(self._fd, bytes([register, *values]))
@@ -89,12 +108,14 @@ class PCA9685:
         old_mode = self._read(_MODE1)
         self._write(_MODE1, (old_mode & ~_MODE1_RESTART) | _MODE1_SLEEP)
         self._write(_PRESCALE, prescale)
+        self._hz, self._prescale = float(hz), prescale
         self._write(_MODE1, old_mode)
         time.sleep(0.005)
         self._write(_MODE1, old_mode | _MODE1_RESTART)
 
     def set_pulse_us(self, channel, microseconds):
         """Emit a pulse of this width on a channel, once per period."""
+        self.recover()
         period_us = 1_000_000.0 / self.frequency
         counts = int(round(_STEPS * microseconds / period_us))
         counts = max(0, min(_STEPS - 1, counts))

@@ -51,7 +51,7 @@ import rclpy
 from geometry_msgs.msg import Twist
 from rclpy.node import Node
 
-from .drive_config import DEFAULT_TRACK_SEPARATION, declare_float
+from .drive_config import declare_float, track_separation
 
 #: Body twists, as (forward, turn) multiples of the speed/turn settings.
 MOVE_BINDINGS = {
@@ -131,7 +131,7 @@ class TeleopKeyboard(Node):
         self.turn = declare_float(self, "turn", 0.8)
         repeat_rate = declare_float(self, "repeat_rate", 10.0)
         self.separation = declare_float(self, "track_separation",
-                                        DEFAULT_TRACK_SEPARATION)
+                                        track_separation())
 
         # Either ("move", forward, turn) or ("arc", travel, inner, ratio).
         # Stored as the binding rather than a finished twist, so changing

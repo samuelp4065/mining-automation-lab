@@ -27,8 +27,8 @@ from std_msgs.msg import Bool
 from . import lss
 from . import lss_const as lssc
 from .drive_config import (
-    DEFAULT_MAX_RPM, DEFAULT_PORT, DEFAULT_RPM_PER_MPS,
-    DEFAULT_TRACK_SEPARATION, LEFT_ID, LEFT_SIGN, RIGHT_ID, RIGHT_SIGN,
+    DEFAULT_MAX_RPM, DEFAULT_PORT, rpm_per_mps,
+    LEFT_ID, LEFT_SIGN, RIGHT_ID, RIGHT_SIGN, track_separation,
     declare_float, scale_to_max_rpm, twist_to_track_speeds,
 )
 
@@ -40,8 +40,8 @@ class MotorNode(Node):
         self.declare_parameter("port", DEFAULT_PORT)
         port = self.get_parameter("port").value
 
-        self.separation = declare_float(self, "track_separation", DEFAULT_TRACK_SEPARATION)
-        self.rpm_per_mps = declare_float(self, "rpm_per_mps", DEFAULT_RPM_PER_MPS)
+        self.separation = declare_float(self, "track_separation", track_separation())
+        self.rpm_per_mps = declare_float(self, "rpm_per_mps", rpm_per_mps())
         self.max_rpm = declare_float(self, "max_rpm", DEFAULT_MAX_RPM)
         self.cmd_timeout = declare_float(self, "cmd_timeout", 0.5)
 

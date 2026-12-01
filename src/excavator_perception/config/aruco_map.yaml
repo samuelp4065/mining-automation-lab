@@ -1,0 +1,41 @@
+# ArUco marker map: where each marker physically is, in the navigation map frame.
+#
+# EVERY POSITION BELOW IS A PLACEHOLDER. Replace with surveyed values.
+#
+# Frame: must be the frame of the map you navigate in (the saved slam_toolbox
+# map, if you use AMCL). The easiest way to survey in that frame: localise
+# with AMCL, park in front of a marker, and read the marker's position off
+# RViz ("Publish Point" tool, click the marker's centre in the point cloud).
+#
+#   xyz:      centre of the printed black square, metres. z is height above
+#             the floor -- measure it; a wrong height is caught (fixes get
+#             rejected with a reprojection error) but costs you the marker.
+#   yaw_deg:  the direction the printed face POINTS, degrees from map +x,
+#             counter-clockwise. A marker on the far wall facing back toward
+#             the origin has yaw 180.
+#   size:     optional per-marker override of marker_size.
+#
+# Markers are assumed vertical (on walls, posts, or the corners of the pit).
+#
+# marker_size is the edge of the BLACK square only, not the white margin.
+# Measure the print with a ruler: printers scale. A 2% size error is a 2%
+# range error on every fix.
+#
+# Size guidance (simulated, 0.5 px corner noise, D435i colour at 640x480):
+# a lone marker is only trusted at >= 60 px across, i.e. out to about
+#   0.09 m -> 0.9 m     0.15 m -> 1.5 m     0.30 m -> 3 m
+# and only when seen >= 25 deg off head-on. Two or more markers in view are
+# trusted much further. Doubling 0.15 -> 0.30 m doubled usable fixes in a
+# 6 x 4 m pit. Place markers so the camera usually sees two at once, and put
+# them at different angles (corners are ideal: two walls, one view).
+
+dictionary: DICT_4X4_50     # 4x4 from the online generator: ids match its 50/100/250/1000 options
+frame_id: map
+marker_size: 0.15            # largest 4x4 that fits A4 with its white border; MEASURE the print
+
+markers:
+  - {id: 0, xyz: [6.0,  0.0, 0.50], yaw_deg: 180}   # far wall, centre
+  - {id: 1, xyz: [6.0,  1.8, 0.50], yaw_deg: 225}   # far-left corner, angled in
+  - {id: 2, xyz: [6.0, -1.8, 0.50], yaw_deg: 135}   # far-right corner, angled in
+  - {id: 3, xyz: [0.0,  1.8, 0.50], yaw_deg: -45}   # near-left corner
+  - {id: 4, xyz: [0.0, -1.8, 0.50], yaw_deg: 45}    # near-right corner
