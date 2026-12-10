@@ -58,6 +58,28 @@ UNKNOWN = 205
 _ASCII = {FREE: ".", OCCUPIED: "#", UNKNOWN: "?"}
 
 
+def _snap(px):
+    """Round a pixel coordinate that is an integer up to float noise.
+
+    0.05 m is not exact in binary, so with a non-zero origin an edge that
+    lands exactly on a pixel boundary computes as 4.0000000000000036 and
+    ceil() makes the wall a pixel thicker on that side only.
+    """
+    nearest = round(px)
+    return nearest if abs(px - nearest) < 1e-6 else px
+
+
+def _clamp_span(lo, hi, size):
+    """Clamp a half-open pixel range [lo, hi) to [0, size), clamping BOTH ends.
+
+    Clamping only lo from below and hi from above is not enough: a shape
+    entirely off one side leaves the other end negative, and numpy reads a
+    negative slice end as "counted from the far edge" -- so a rectangle
+    wholly outside the map painted most of it instead of nothing.
+    """
+    return min(max(lo, 0), size), min(max(hi, 0), size)
+
+
 @dataclass
 class OccupancyMap:
     """A hand-drawable occupancy grid, in real-world metres.
@@ -111,9 +133,9 @@ class OccupancyMap:
 
     def _col_range(self, x, w):
         """Metre span [x, x+w) -> half-open pixel column range, clamped."""
-        c0 = int(np.floor((x - self.origin[0]) / self.resolution))
-        c1 = int(np.ceil((x + w - self.origin[0]) / self.resolution))
-        return max(c0, 0), min(c1, self.px_width)
+        c0 = int(np.floor(_snap((x - self.origin[0]) / self.resolution)))
+        c1 = int(np.ceil(_snap((x + w - self.origin[0]) / self.resolution)))
+        return _clamp_span(c0, c1, self.px_width)
 
     def _row_range(self, y, h):
         """Metre span [y, y+h) -> half-open pixel row range, clamped.
@@ -121,10 +143,10 @@ class OccupancyMap:
         Rows run top-down while y runs bottom-up, so the bottom-up pixel
         range [k0, k1) maps to the top-down image range [H-k1, H-k0).
         """
-        k0 = int(np.floor((y - self.origin[1]) / self.resolution))
-        k1 = int(np.ceil((y + h - self.origin[1]) / self.resolution))
+        k0 = int(np.floor(_snap((y - self.origin[1]) / self.resolution)))
+        k1 = int(np.ceil(_snap((y + h - self.origin[1]) / self.resolution)))
         r0, r1 = self.px_height - k1, self.px_height - k0
-        return max(r0, 0), min(r1, self.px_height)
+        return _clamp_span(r0, r1, self.px_height)
 
     def in_bounds(self, x, y):
         row, col = self._point_to_rowcol(x, y)
@@ -152,10 +174,12 @@ class OccupancyMap:
         the border.
         """
         t = thickness_m
-        self.add_rect_obstacle(0, 0, self.width_m, t)                      # bottom
-        self.add_rect_obstacle(0, self.height_m - t, self.width_m, t)      # top
-        self.add_rect_obstacle(0, 0, t, self.height_m)                     # left
-        self.add_rect_obstacle(self.width_m - t, 0, t, self.height_m)      # right
+        x0, y0 = self.origin                    # the map's edges, in world metres
+        w, h = self.width_m, self.height_m
+        self.add_rect_obstacle(x0, y0, w, t)                    # bottom
+        self.add_rect_obstacle(x0, y0 + h - t, w, t)            # top
+        self.add_rect_obstacle(x0, y0, t, h)                    # left
+        self.add_rect_obstacle(x0 + w - t, y0, t, h)            # right
 
     def add_line_obstacle(self, x1, y1, x2, y2, thickness_m=None):
         """A wall segment between two points, e.g. an angled boundary.

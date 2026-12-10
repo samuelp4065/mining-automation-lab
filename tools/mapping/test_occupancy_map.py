@@ -129,6 +129,41 @@ def test_rects_outside_the_grid_are_clamped_not_an_error():
     assert (m.grid == OCCUPIED).all()
 
 
+# Just past each edge: the wrap needed the far end within one map-width.
+@pytest.mark.parametrize("x, y", [(4.5, 0), (-1.5, 0), (0, 4.5), (0, -1.5)])
+def test_rect_wholly_outside_the_grid_draws_nothing(x, y):
+    """Off any side, a rectangle must leave the map untouched.
+
+    Clamping one end of a pixel span but not the other once left a negative
+    slice end, which numpy reads from the far edge: a rectangle above or to
+    the left of the map painted most of the map instead of none of it.
+    """
+    m = OccupancyMap(width_m=4.0, height_m=4.0, resolution=0.5)
+    m.mark_free_rect(0, 0, 4, 4)
+    m.add_rect_obstacle(x=x, y=y, w=1.0, h=1.0)
+    assert (m.grid == FREE).all()
+
+
+def test_border_wall_follows_a_non_zero_origin():
+    """The wall rings the map's own edges, wherever its origin puts them.
+
+    A map centred on the machine's start pose has origin (-w/2, -h/2). The
+    border used to be drawn from world (0, 0), which put two walls through
+    the middle of the site and -- with the clamping bug above -- filled a
+    whole quadrant, with the machine at its corner.
+    """
+    m = OccupancyMap(width_m=10.0, height_m=6.0, resolution=0.5, origin=(-5.0, -3.0))
+    m.mark_free_rect(-5.0, -3.0, 10.0, 6.0)
+    m.add_border_wall(0.5)
+
+    middle_row = m.grid[m.px_height // 2]
+    assert list(np.flatnonzero(middle_row == OCCUPIED)) == [0, m.px_width - 1]
+    middle_col = m.grid[:, m.px_width // 2]
+    assert list(np.flatnonzero(middle_col == OCCUPIED)) == [0, m.px_height - 1]
+    # Ring only: every interior pixel stays free.
+    assert (m.grid[1:-1, 1:-1] == FREE).all()
+
+
 # --- nav2 file output --------------------------------------------------------
 
 def test_pgm_round_trips_byte_exact(tmp_path):
@@ -243,3 +278,17 @@ def test_polygon_needs_at_least_three_vertices():
         m.mark_polygon_free([(0, 0), (1, 1)])
     with pytest.raises(ValueError):
         m.add_polygon_wall([(0, 0), (1, 1)])
+
+
+@pytest.mark.parametrize("origin", [(0.0, 0.0), (-5.0, -5.0), (-3.3, 1.7)])
+def test_border_wall_symmetric_at_real_resolution(origin):
+    """0.05 m is not exact in binary: with a non-zero origin a pixel-aligned
+    edge computed as 4.0000000000000036 and ceil() made two of the four walls
+    one pixel thicker. The 0.5 m tests above are exact and never saw it."""
+    m = OccupancyMap(width_m=10.0, height_m=10.0, resolution=0.05, origin=origin)
+    m.mark_free_rect(origin[0], origin[1], 10.0, 10.0)
+    m.add_border_wall(0.2)
+    row = np.flatnonzero(m.grid[m.px_height // 2] == OCCUPIED)
+    col = np.flatnonzero(m.grid[:, m.px_width // 2] == OCCUPIED)
+    assert list(row) == [0, 1, 2, 3, 196, 197, 198, 199]
+    assert list(col) == [0, 1, 2, 3, 196, 197, 198, 199]
