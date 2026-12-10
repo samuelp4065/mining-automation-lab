@@ -173,3 +173,22 @@ to see two at once.
 Logged rejections say why (`single marker only 45px across`, `seen 8deg off
 head-on`, `reprojection 34px` -- that last one means the map's height/size/yaw
 for that marker is wrong, or the URDF camera mount is).
+
+# Height map of the pile
+
+```bash
+python3 tools/perception/pile_map.py                    # ~/maps/piles/<time>.png and .npz
+python3 tools/perception/pile_map.py --out /tmp/before  # choose the name
+python3 tools/perception/pile_map.py --reach 2.0 --resolution 0.02 --density 1.6
+```
+
+One standing view, no ROS, nothing moves. Depth is averaged over a second, leveled with the
+accelerometer, masked with the limestone model and gridded. It exits with 1 and a warning if
+the bed it found is not about 0.19 m below the camera, which usually means the pile fills
+the view: back up until there is flat gravel around it.
+
+The `.npz` holds `height` (metres above the bed, NaN = not seen), `limestone`, `resolution`,
+`x0`, `y0` and `piles` (volume, area, peak, x, y). Grid index `[i, j]` is
+`x = x0 + (i + 0.5) * resolution` ahead and `y = y0 + (j + 0.5) * resolution` left of the camera.
+
+The maths is in `excavator_perception/height_map.py`.

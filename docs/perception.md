@@ -103,6 +103,28 @@ replayed frames, not yet while driving.
 
 ---
 
+## Height map of the pile
+
+The navigation map holds walls. For digging, `pile_map.py` makes a second, small map of the
+limestone in front of the machine: a top-down grid of 3 cm cells, each holding its height
+above the gravel bed.
+
+```bash
+python3 tools/perception/pile_map.py     # stand still, arm out of view; nothing moves
+```
+
+It prints each pile's height, position and volume, and saves a picture and the grid to
+`~/maps/piles/`. It needs the camera to itself, so stop any running launch file first.
+
+- **The volume is what one view can see**, about half of a pile (40–54% for rendered cones
+  of 12–35 cm). Cells behind the pile stay empty rather than being guessed.
+- **Reach is 2.5 m.** Piles under about 10 cm are lost in the bed's own ripples.
+- It picks *where* to dig. The dig point itself still comes from the live frame.
+
+Checked on the real gravel bed and on rendered piles of known size, not yet on a real pile.
+
+---
+
 ## Mapping a known site
 
 For sites whose shape is already known, an occupancy map can be authored directly rather
