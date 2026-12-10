@@ -3,7 +3,7 @@
 `depth_cli.py` reads the RealSense D435i and reports distances as text. No ROS,
 no OpenCV, no X server — it runs over SSH on the Orin, and answers "is the
 camera actually seeing the face?" For "is SLAM converging?", use
-`ros2 launch excavator_bringup full_launch.py` instead.
+`ros2 launch excavator_bringup mapping.launch.py` instead.
 
 ```bash
 source ~/ros2_ws/install/setup.bash     # for pyrealsense2

@@ -330,9 +330,6 @@ tracks. That is all three classic visual-odometry failure modes at once, and it 
 normal operating condition rather than an edge case — so the stack was paying RTAB-Map's
 considerable RAM and CPU cost for a capability the environment defeats.
 
-`full_launch.py` is kept as the legacy RTAB-Map launch for comparison. Nothing in the
-current navigation path uses it.
-
 ### Odometry
 
 Two sensors, each doing what it is good at:

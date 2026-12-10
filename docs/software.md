@@ -26,14 +26,14 @@ nav_order: 6
 | `track_odometry` | control | Integrates encoder counts into odometry |
 | `joint_state_bridge` | control | Publishes joint states, drives the swingdrive |
 | `teleop_keyboard` | control | Keyboard drive |
-| `aruco_detection_node` | perception | Marker detection |
+| `aruco_localizer` | perception | Map pose from surveyed ArUco markers |
 | `proximity_monitor` | perception | Obstacle interlock |
 | `fake_depth` | perception | Synthetic depth for testing without a camera |
 | `ik_repl` | kinematics | Pose → angles → servo commands, no hardware |
 
 ## Launch files
 
-`sensors` · `description` · `mapping` · `navigation` · `proximity_drive` · `full_launch`
+`sensors` · `description` · `mapping` · `nav2_mapping` · `navigation` · `proximity_drive`
 
 ---
 
@@ -76,7 +76,7 @@ test files as well.
 ## Running
 
 ```bash
-ros2 launch excavator_bringup full_launch.py   # RealSense + RTAB-Map SLAM
+ros2 launch excavator_bringup mapping.launch.py  # RealSense + slam_toolbox
 ros2 run excavator_control motor_node          # track drive from /cmd_vel
 ros2 run excavator_kinematics ik_repl          # IK REPL, no hardware
 python3 tools/simulator/arm_simulator.py       # interactive arm simulator

@@ -4,7 +4,7 @@
 No ROS, no OpenCV, no X server -- this runs over SSH on the Orin and is the
 tool to reach for when the question is "is the camera actually seeing the
 face?" rather than "is SLAM converging?". For the latter, use
-`ros2 launch excavator_bringup full_launch.py`.
+`ros2 launch excavator_bringup mapping.launch.py`.
 
 The pipeline is three separable stages:
 
@@ -47,7 +47,7 @@ except ImportError:
     )
 
 # The D435i is blind closer than ~0.3 m, and past ~8 m the stereo disparity is
-# noise. Same numbers as the depthimage_to_laserscan node in sensors.launch.py.
+# noise.
 RANGE_MIN_M = 0.30
 RANGE_MAX_M = 8.0
 
