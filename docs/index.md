@@ -52,7 +52,7 @@ flowchart LR
 | [Hardware](hardware) | Servo bus, actuators, power, wiring |
 | [Actuation](actuators) | PWM generation, the PCA9685 migration, control interface |
 | [Kinematics](kinematics) | The closed-form arm solve and calibration |
-| [Perception](perception) | SLAM, navigation, the proximity interlock |
+| [Perception](perception) | SLAM, navigation, the proximity and limestone interlocks |
 | [Software](software) | Package layout, nodes, build and run |
 
 ## Current state
@@ -63,6 +63,7 @@ flowchart LR
 | Actuator control | Working through the PCA9685, motion confirmed |
 | Track drive and odometry | Working; RPM-per-m/s scale factor uncalibrated |
 | SLAM and mapping | Working; no IMU fusion yet |
+| Limestone interlock | Working on the live camera at standstill; not yet tested while driving |
 | Proximity interlock | Working, with a synthetic depth source for testing |
 | Bucket calibration | **Open** — convention mismatch, needs one measurement |
 | Autonomous dig cycle | **Open** — a working sequence exists but is time-sequenced with no completion feedback |

@@ -14,6 +14,11 @@ last command keeps executing and the excavator keeps driving. The watchdog
 below stops the tracks when /cmd_vel goes quiet, and the tracks are also
 stopped on shutdown. Do not disable either.
 
+Forward motion also needs a yes from each interlock that is switched on:
+proximity_monitor (/proximity_ok, nothing close ahead) and limestone_monitor
+(/limestone_ok, the ground ahead is limestone). Reversing and turning on the
+spot always work, or there would be no way back from whatever tripped one.
+
 Only one process may own /dev/ttyUSB0. Stop the curses teleop scripts, and
 note that track_odometry and joint_state_bridge share this bus -- running them
 alongside this node is fine, but a second *teleop* is not.
@@ -31,6 +36,7 @@ from .drive_config import (
     LEFT_ID, LEFT_SIGN, RIGHT_ID, RIGHT_SIGN, track_separation,
     declare_float, scale_to_max_rpm, twist_to_track_speeds,
 )
+from .interlock import Interlock
 
 
 class MotorNode(Node):
@@ -45,15 +51,18 @@ class MotorNode(Node):
         self.max_rpm = declare_float(self, "max_rpm", DEFAULT_MAX_RPM)
         self.cmd_timeout = declare_float(self, "cmd_timeout", 0.5)
 
-        # Proximity interlock. require_proximity_ok=False disables it entirely
-        # for bench work; leave it on whenever the machine can actually move.
+        # require_proximity_ok=False disables that interlock entirely for bench
+        # work; leave it on whenever the machine can actually move. Limestone is
+        # off unless asked for (proximity_drive.launch.py asks), so the machine
+        # can still be driven across a bare floor to the pit.
         self.declare_parameter("require_proximity_ok", True)
-        self.require_proximity = self.get_parameter("require_proximity_ok").value
-        self.proximity_timeout = declare_float(self, "proximity_timeout", 1.0)
-        # Start blocked: until proximity_monitor has said otherwise, there is
-        # no evidence the path ahead is clear.
-        self.proximity_ok = not self.require_proximity
-        self.last_proximity_time = None
+        self.declare_parameter("require_limestone_ok", False)
+        self.interlocks = [
+            Interlock("proximity", self.get_parameter("require_proximity_ok").value,
+                      declare_float(self, "proximity_timeout", 1.0)),
+            Interlock("limestone", self.get_parameter("require_limestone_ok").value,
+                      declare_float(self, "limestone_timeout", 1.0)),
+        ]
 
         lss.initBus(port, lssc.LSS_DefaultBaud)
         self.left = lss.LSS(LEFT_ID)
@@ -64,42 +73,35 @@ class MotorNode(Node):
         self._stop()
 
         self.create_subscription(Twist, "cmd_vel", self._on_cmd_vel, 10)
-        self.create_subscription(Bool, "proximity_ok", self._on_proximity, 10)
+        for lock in self.interlocks:
+            self.create_subscription(
+                Bool, f"{lock.name}_ok", lambda msg, lock=lock: self._on_interlock(lock, msg), 10)
         self.create_timer(0.1, self._watchdog)
 
         self.get_logger().info(
             f"motor_node on {port}: separation={self.separation} m, "
             f"{self.rpm_per_mps} rpm per m/s, max {self.max_rpm} rpm, "
             f"watchdog {self.cmd_timeout} s, "
-            f"proximity interlock {'ON' if self.require_proximity else 'OFF'}"
+            + ", ".join(f"{lock.name} interlock {'ON' if lock.required else 'OFF'}"
+                        for lock in self.interlocks)
         )
 
-    def _on_proximity(self, msg):
-        if msg.data != self.proximity_ok:
+    def _now(self):
+        return self.get_clock().now().nanoseconds * 1e-9
+
+    def _on_interlock(self, lock, msg):
+        if lock.hear(msg.data, self._now()) and lock.required:
             self.get_logger().info(
-                f"proximity: forward motion {'permitted' if msg.data else 'BLOCKED'}")
-        self.proximity_ok = bool(msg.data)
-        self.last_proximity_time = self.get_clock().now()
+                f"{lock.name}: forward motion {'permitted' if lock.ok else 'BLOCKED'}")
 
     def _forward_permitted(self):
-        """Fail safe: no interlock signal means no forward motion.
-
-        Silence is treated as unsafe rather than ignored. If the monitor
-        crashes or the camera is unplugged the topic simply stops, and an
-        interlock that quietly switches itself off when it breaks is worse
-        than none -- by then you are relying on it.
-        """
-        if not self.require_proximity:
-            return True
-        if self.last_proximity_time is None:
-            return False
-        age = (self.get_clock().now() - self.last_proximity_time).nanoseconds * 1e-9
-        if age > self.proximity_timeout:
-            self.get_logger().warn(
-                f"no proximity signal for {age:.1f} s; blocking forward motion",
-                throttle_duration_sec=2.0)
-            return False
-        return self.proximity_ok
+        """Every interlock that is on must say yes; silence is a no."""
+        now = self._now()
+        reasons = [r for r in (lock.blocked(now) for lock in self.interlocks) if r]
+        if reasons:
+            self.get_logger().warn(f"blocking forward motion: {'; '.join(reasons)}",
+                                   throttle_duration_sec=2.0)
+        return not reasons
 
     def _on_cmd_vel(self, msg):
         self.last_cmd_time = self.get_clock().now()

@@ -65,6 +65,44 @@ than driven and built:
 ```bash
 python3 tools/mapping/occupancy_map.py
 ```
+## Limestone interlock
+
+`limestone_monitor` stops forward motion when the ground ahead is not limestone. It runs
+the limestone segmentation model on the Jetson's GPU, five times a second, and starts with
+the proximity interlock. Reversing and turning stay available.
+
+```bash
+ros2 launch excavator_bringup proximity_drive.launch.py                    # both interlocks
+ros2 launch excavator_bringup proximity_drive.launch.py limestone:=false   # bare floor, e.g. driving to the pit
+ros2 run rqt_image_view rqt_image_view /limestone_debug                    # what it sees
+```
+
+The camera pitches as the machine crosses bumps, so the share of limestone in the picture
+means little. Two things make the check hold up:
+
+- **The ground is picked by depth**, 0.7–1.5 m ahead, not by position in the image. Tilting
+  a recorded frame by ±10° moves limestone from 6% to 33% of a fixed image zone, but only
+  from 72% to 76% of that ground.
+- **The gyro flags blurred frames.** About 5 pixels of blur, or 30°/s of tilt, makes the
+  model find nothing. A blurred frame, or one pointing away from the ground, counts as
+  "cannot tell" rather than "no limestone".
+
+| Situation | Result |
+|---|---|
+| Ground ahead less than half limestone | Stops in under a second |
+| Cannot tell | Drives on for at most 2.5 s (about 0.3 m), then stops |
+| Camera, model or node fails | Stops |
+| Limestone back in view, above 65% | Resumes |
+
+**Drive with the arm raised out of view.** In view it hides part of the ground and makes the
+model unsure of the rest, which causes stops on good limestone.
+
+It judges what the ground is made of, not its shape: limestone at the bottom of a trench
+still counts as limestone. It has been tested on the live camera standing still and on
+replayed frames, not yet while driving.
+
+---
+
 
 It supports polygon boundaries for irregular, L-shaped sites, and emits a nav2-compatible
 map.

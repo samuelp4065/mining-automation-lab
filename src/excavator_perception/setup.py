@@ -22,6 +22,7 @@ setup(
         'console_scripts': [
             'aruco_localizer = excavator_perception.aruco_localizer_node:main',
             'proximity_monitor = excavator_perception.proximity_monitor:main',
+            'limestone_monitor = excavator_perception.limestone_monitor:main',
             'fake_depth = excavator_perception.fake_depth:main',
             'gyro_bias_node = excavator_perception.gyro_bias_node:main',
             'map_autosaver = excavator_perception.map_autosaver:main',
