@@ -11,7 +11,9 @@ Keys:
 
     w / s     tracks forward / backward     hold the key; let go and they stop
     a / d     spin left / right in place    hold the key
-    z / c     swing base left / right       one step per press
+    q / e     wide turn left / right        hold the key; drives forward in an arc
+    z / c     wide turn back left / right   hold the key; reverses in an arc, the rear going left / right
+    , / .     swing base left / right       one step per press (the < and > keys)
     u / i     boom    extend / retract      one step per press
     j / k     arm     extend / retract
     n / m     bucket  extend / retract
@@ -19,7 +21,7 @@ Keys:
     - / =     track speed down / up
     [ / ]     smaller / larger actuator step
     space     stop everything: tracks to 0, swing holds where it is, actuators released
-    q         quit (Ctrl-C works too)
+    Esc       quit (Ctrl-C works too)
 
 The tracks are hold-to-drive. A held key does not repeat until the terminal's key-repeat delay (about
 half a second) has passed, so the tracks keep running for --hold seconds after the last press they saw,
@@ -34,7 +36,9 @@ running, start with --reset.
 Only one process may own /dev/ttyUSB0. Stop motor_node, joint_state_bridge and the other teleops first.
 
     python3 tools/actuators/excavator_teleop.py                 # resume actuators from the saved positions
+    python3 tools/actuators/excavator_teleop.py --no-arm        # tracks and swing only, no PCA9685 needed
     python3 tools/actuators/excavator_teleop.py --rpm 10        # slower tracks
+    python3 tools/actuators/excavator_teleop.py --wide-ratio 0.7   # wider wide turns
     python3 tools/actuators/excavator_teleop.py --reset         # forget the file, assume mid travel
     python3 tools/actuators/excavator_teleop.py --record ~/episodes   # record demonstrations (see below)
 
@@ -49,6 +53,7 @@ Each episode samples the camera, the commanded targets (action) and the estimate
 
 import argparse
 import os
+import re
 import select
 import sys
 import termios
@@ -63,7 +68,7 @@ from excavator_control import lss  # noqa: E402
 from excavator_control import lss_const as lssc  # noqa: E402
 from excavator_control.drive_config import (  # noqa: E402
     DEFAULT_MAX_RPM, DEFAULT_PORT, LEFT_ID, LEFT_SIGN, RIGHT_ID, RIGHT_SIGN,
-    SWING_COUNTS_PER_DEG, SWING_ID, SWING_LIMITS_COUNTS, SWING_MAX_SPEED,
+    SWING_COUNTS_PER_DEG, SWING_ID, SWING_LIMITS_COUNTS, SWING_MAX_SPEED, track_separation,
 )
 from excavator_control.pca9685 import PCA9685, PCAServo  # noqa: E402
 from actuator_teleop import (  # noqa: E402
@@ -80,16 +85,60 @@ TRACK_KEYS = {
     "a": (-1, +1),      # spin left
     "d": (+1, -1),      # spin right
 }
-TRACK_NAMES = {(+1, +1): "forward", (-1, -1): "backward", (-1, +1): "spin left", (+1, -1): "spin right"}
+TRACK_NAMES = {(+1, +1): "forward", (-1, -1): "backward", (-1, +1): "spin left", (+1, -1): "spin right",
+               (0, 0): "stopped"}
 
-SWING_KEYS = {"z": +1, "c": -1}     # left / right
+
+def wide_turn_keys(ratio):
+    """Arcs: the outer track at full speed, the inner one at `ratio` of it.
+
+    Left and right name the side the machine curves toward, so in reverse the rear goes that way, like a car
+    backing up.
+    """
+    return {
+        "q": (ratio, 1),        # wide left
+        "e": (1, ratio),        # wide right
+        "z": (-ratio, -1),      # back left
+        "c": (-1, -ratio),      # back right
+    }
+
+
+def wide_turn_radius(ratio, separation):
+    """Metres from the centre of the turn to the machine's centre."""
+    return separation / 2 * (1 + ratio) / (1 - ratio)
+
+
+def track_name(tracks):
+    left, right = tracks
+    if tracks in TRACK_NAMES:
+        return TRACK_NAMES[tracks]
+    # An arc: the slower track is on the inside of the turn.
+    return f"{'back' if left + right < 0 else 'wide'} {'left' if abs(left) < abs(right) else 'right'}"
+
+
+SWING_KEYS = {",": +1, ".": -1}     # left / right
+
+ESC = "\x1b"
+# Arrow, Delete and similar keys send Esc plus a few characters, which must not read as Esc (quit) or "[" (step).
+ESCAPE_SEQUENCE = re.compile(r"\x1b(?:\[[0-9;]*[A-Za-z~]|O[A-Za-z])")
 
 BANNER = """
   Excavator teleop
   ----------------
-  w/s  forward/back (hold)    a/d  spin left/right (hold)    -/=  track speed
-  z/c  swing left/right       u/i  boom    j/k  arm    n/m  bucket    [ ]  actuator step
-  space  STOP everything      q  quit
+  tracks (hold):   q wide left    w forward    e wide right
+                   a spin left    s back       d spin right     -/=  track speed
+                   z back left                 c back right
+  ,/.  swing left/right       u/i  boom    j/k  arm    n/m  bucket    [ ]  actuator step
+  space  STOP everything      Esc  quit
+"""
+
+NO_ARM_BANNER = """
+  Excavator teleop: tracks and swing only (--no-arm)
+  --------------------------------------------------
+  tracks (hold):   q wide left    w forward    e wide right
+                   a spin left    s back       d spin right     -/=  track speed
+                   z back left                 c back right
+  ,/.  swing left/right       space  STOP everything         Esc  quit
 """
 
 RECORD_BANNER = """  r  start / save episode    x  discard episode
@@ -97,10 +146,14 @@ RECORD_BANNER = """  r  start / save episode    x  discard episode
 
 
 def status(rpm, tracks, swing_pos, positions, step, note="", rec=""):
-    drive = TRACK_NAMES.get(tracks, "stopped")
-    arm = "  ".join(f"{name} {positions[name]:5.1f} ({angle_to_mm(positions[name]):3.0f}mm)" for name in JOINTS)
+    """`positions` is None with --no-arm."""
+    drive = track_name(tracks)
+    arm = ""
+    if positions is not None:
+        arm = "  ".join(f"{name} {positions[name]:5.1f} ({angle_to_mm(positions[name]):3.0f}mm)"
+                        for name in JOINTS) + f" | step {step:4.1f}  "
     sys.stdout.write(f"\r  {drive:<10} {rpm:3.0f}rpm | swing {swing_pos / SWING_COUNTS_PER_DEG:6.1f}deg | "
-                     f"{arm} | step {step:4.1f}  {rec}{note:<22}")
+                     f"{arm}{rec}{note:<22}")
     sys.stdout.flush()
 
 
@@ -109,7 +162,7 @@ def read_keys(fd, timeout):
     if not select.select([fd], [], [], timeout)[0]:
         return ""
     # os.read, not sys.stdin.read: a buffered read can swallow keys that select then never reports.
-    return os.read(fd, 64).decode(errors="ignore")
+    return ESCAPE_SEQUENCE.sub("", os.read(fd, 64).decode(errors="ignore"))
 
 
 class Recorder:
@@ -201,12 +254,17 @@ def main(argv=None):
                    help=f"ceiling for the track speed keys (default {DEFAULT_MAX_RPM:.0f})")
     p.add_argument("--hold", type=float, default=0.6,
                    help="seconds the tracks keep running after the last key press (default 0.6)")
+    p.add_argument("--wide-ratio", type=float, default=0.25,
+                   help="wide turns, forward and back: inner track speed as a fraction of the outer, 0 up to but not "
+                        "including 1. Higher is wider (default %(default)s)")
     p.add_argument("--swing-step", type=float, default=5.0, help="degrees per swing key press (default 5)")
-    p.add_argument("--step", type=float, default=5.0, help="actuator angle per key press (default 5)")
+    p.add_argument("--step", type=float, default=0.5, help="actuator angle per key press (default 5)")
     p.add_argument("--start", type=float, default=None,
                    help="actuator angle to assume when there is no saved file, or with --reset "
                         "(default: the middle of each joint's travel)")
     p.add_argument("--reset", action="store_true", help="ignore the saved actuator file and use --start")
+    p.add_argument("--no-arm", action="store_true",
+                   help="tracks and swing only: never open the PCA9685 or touch the saved arm positions")
     p.add_argument("--port", default=DEFAULT_PORT)
     p.add_argument("--bus", type=int, default=7)
     p.add_argument("--address", type=lambda s: int(s, 0), default=0x40)
@@ -216,8 +274,15 @@ def main(argv=None):
     p.add_argument("--rod-speed", type=float, default=5.0,
                    help="mm/s the recorded joint-position estimate assumes, as dig_cycle --speed (default 5)")
     args = p.parse_args(argv)
+    if not 0.0 <= args.wide_ratio < 1.0:
+        p.error("--wide-ratio must be at least 0 and less than 1")
+    track_keys = {**TRACK_KEYS, **wide_turn_keys(args.wide_ratio)}
+    if args.no_arm and args.record:
+        p.error("--record needs the arm: episodes store its commands and positions")
 
-    if args.reset:
+    if args.no_arm:
+        positions, restored = None, False
+    elif args.reset:
         positions, restored = starting_positions(args.start), False
     else:
         positions, restored = load_positions(args.start)
@@ -238,13 +303,20 @@ def main(argv=None):
         sys.exit(f"  no reply from the swingdrive (LSS ID {SWING_ID}) on {args.port}: check its power and the bus")
     swing_pos = int(reading)
 
-    pca = PCA9685(bus=args.bus, address=args.address, frequency=50)
-    # No initial_angle: nothing is sent until the first key press, so starting the program never moves an
-    # actuator.
-    servos = {
-        name: PCAServo(pca, channel, min_angle=SERVO_RANGE[0], max_angle=SERVO_RANGE[1])
-        for name, (_, _, channel, _) in JOINTS.items()
-    }
+    pca, servos = None, {}
+    if not args.no_arm:
+        try:
+            pca = PCA9685(bus=args.bus, address=args.address, frequency=50)
+        except OSError as exc:
+            lss.closeBus()
+            sys.exit(f"  no reply from the PCA9685 at 0x{args.address:02x} on I2C bus {args.bus} ({exc}): check its "
+                     f"VCC, GND, SDA and SCL wires,\n  or run with --no-arm to drive only the tracks and swing")
+        # No initial_angle: nothing is sent until the first key press, so starting the program never moves an
+        # actuator.
+        servos = {
+            name: PCAServo(pca, channel, min_angle=SERVO_RANGE[0], max_angle=SERVO_RANGE[1])
+            for name, (_, _, channel, _) in JOINTS.items()
+        }
     keymap = {}
     for name, (extend, retract, _, _) in JOINTS.items():
         keymap[extend] = (name, +1)
@@ -253,8 +325,12 @@ def main(argv=None):
     recorder = None
     if args.record:
         recorder = Recorder(args, positions)
-    print(BANNER + (RECORD_BANNER if recorder else ""))
-    print(f"  actuators {'restored from ' + STATE_FILE.name if restored else 'assumed at ' + str(positions)}")
+    if args.no_arm:
+        print(NO_ARM_BANNER)
+    else:
+        print(BANNER + (RECORD_BANNER if recorder else ""))
+        print(f"  actuators {'restored from ' + STATE_FILE.name if restored else 'assumed at ' + str(positions)}")
+    print(f"  wide turn radius about {wide_turn_radius(args.wide_ratio, track_separation()):.1f} m (--wide-ratio)")
     low, high = SWING_LIMITS
     if not low <= swing_pos <= high:
         print(f"  swing is at {swing_pos}, outside {low}..{high}: it will only move back toward that range")
@@ -278,7 +354,7 @@ def main(argv=None):
             note = None
             keys = read_keys(fd, 0.05)
 
-            if "q" in keys:
+            if ESC in keys:
                 break
 
             if recorder:
@@ -300,12 +376,12 @@ def main(argv=None):
                 continue
 
             for key in keys:
-                if key in TRACK_KEYS:
+                if key in track_keys:
                     last_track_key = time.monotonic()
-                    if TRACK_KEYS[key] != tracks:
-                        tracks = TRACK_KEYS[key]
+                    if track_keys[key] != tracks:
+                        tracks = track_keys[key]
                         drive(tracks, rpm)
-                        note = TRACK_NAMES[tracks]
+                        note = track_name(tracks)
 
                 elif key in ("-", "="):
                     rpm = max(5.0, min(args.max_rpm, rpm + (5.0 if key == "=" else -5.0)))
@@ -330,6 +406,9 @@ def main(argv=None):
                     note = "step changed"
 
                 elif key in keymap:
+                    if pca is None:
+                        note = "arm is off (--no-arm)"
+                        continue
                     name, direction = keymap[key]
                     jlow, jhigh = JOINTS[name][3]
                     target = max(jlow, min(jhigh, positions[name] + direction * step))
@@ -362,16 +441,23 @@ def main(argv=None):
         # Each step on its own, so one failing write cannot leave the others undone. A track left turning is
         # how a machine runs away, and an actuator left driven stalls against its end stop. The swing is
         # left holding, not limp, so the cab cannot drift round under the arm's weight.
-        if recorder:
-            recorder.close()            # saves an episode left recording when q was pressed
-        for release in (lambda: drive((0, 0), 0), swing.hold,
-                        *(servo.detach for servo in servos.values()), pca.close, lss.closeBus):
+        # The recorder closes last: it waits for images to finish writing, and the tracks must not keep
+        # turning meanwhile. It saves an episode left recording when Esc was pressed.
+        arm_steps = [] if pca is None else [*(servo.detach for servo in servos.values()), pca.close,
+                                            lambda: save_positions(positions)]
+        failed = False
+        for release in (lambda: drive((0, 0), 0), swing.hold, *arm_steps, lss.closeBus,
+                        *([recorder.close] if recorder else [])):
             try:
                 release()
             except Exception as exc:
+                failed = True
                 print(f"\n  cleanup step failed: {exc}")
-        save_positions(positions)
-        print("\n\n  tracks stopped, swing holding, actuators released, positions saved\n")
+        if failed:
+            print("\n\n  exited, but a cleanup step failed (above): check that nothing is still moving\n")
+        else:
+            print("\n\n  tracks stopped, swing holding"
+                  + ("" if pca is None else ", actuators released, positions saved") + "\n")
     return 0
 
 

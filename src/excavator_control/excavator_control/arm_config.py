@@ -55,10 +55,13 @@ class Joint:
 #: Travel limits measured on the arm on 2026-10-19 by jogging to full retraction (boom 125, arm 180,
 #: bucket 150) and full extension (boom 180, arm 10, bucket 10). The linkage stops each rod before the
 #: end of its stroke.
+#: Channel 0's output pin is dead (2026-12-01): the chip generates the pulse, verified by
+#: reading its registers, but it never reaches the actuator, and the boom works on another
+#: channel. All three actuators moved up one channel. Do not put an actuator back on channel 0.
 JOINTS = {
-    "boom": Joint("boom", 0, 125.0, 180.0, "boom_joint"),
-    "arm": Joint("arm", 1, 10.0, 180.0, "stick_joint"),
-    "bucket": Joint("bucket", 2, 10.0, 150.0, "bucket_joint"),
+    "boom": Joint("boom", 1, 7.5, 180.0, "boom_joint"),
+    "arm": Joint("arm", 2, 10.0, 180.0, "stick_joint"),
+    "bucket": Joint("bucket", 3, 10.0, 146.0, "bucket_joint"),
 }
 JOINT_ORDER = ("boom", "arm", "bucket")
 

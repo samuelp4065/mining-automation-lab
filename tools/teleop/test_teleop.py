@@ -12,7 +12,7 @@ from leader import (JointCalibration, Unwrapper, calibration_from_sweep,
                     load_calibration, save_calibration, unwrap)
 from record_episodes import (JOINT_NAMES, EpisodeWriter, FakeLSS,
                              FakePCA, SwingFollower, TeleopSession, fake_calibration,
-                             make_actuator_follower)
+                             make_actuator_follower, ROD_SPEED_MM_S)
 
 
 # ---------------------------------------------------------------- calibration math
@@ -103,6 +103,7 @@ class Clock:
 
 
 MID = 2048                                     # leader at mid travel (fake calibration)
+DEG_PER_S = ROD_SPEED_MM_S * 180 / 100         # servo deg/s: 0..180 spans the 100 mm stroke
 LOW, HIGH = 1448, 2648                         # leader at its calibrated ends
 
 
@@ -169,8 +170,8 @@ def test_actuator_estimate_lags_command_at_rated_speed(tmp_path):
     session, _, _, _ = make_session(tmp_path, [[HIGH, MID, MID, MID]], start=90.0)
     session.handle_key("e")
     session.step(0.0)                          # command boom to 180
-    session.step(1.0)                          # one second of travel at 14.4 deg/s
-    assert session.followers["boom"].state() == pytest.approx(104.4)
+    session.step(1.0)                          # one second of travel at the rated speed
+    assert session.followers["boom"].state() == pytest.approx(90.0 + DEG_PER_S)
     assert session.followers["arm"].state() == pytest.approx(90.0)
 
 
@@ -538,7 +539,7 @@ def test_follower_speed_ignores_travel_limits():
     f = make_actuator_follower(FakePCA(), 0, (125, 180), start=125, deadband=0.5)
     f.command(180)
     f.advance(1.0)
-    assert f.state() == pytest.approx(125 + 14.4)     # 8 mm/s = 14.4 deg/s on every joint
+    assert f.state() == pytest.approx(125 + DEG_PER_S)   # same deg/s on every joint
 
 
 def test_command_outside_limits_refused():
@@ -546,3 +547,26 @@ def test_command_outside_limits_refused():
     f = make_actuator_follower(FakePCA(), 0, (125, 180), start=150, deadband=0.5)
     with pytest.raises(ValueError):
         f.command(124)
+
+
+# --- Shared hardware constants ---------------------------------------------------------
+
+def test_hardware_constants_come_from_excavator_control():
+    """The leader teleop once had its own swing range of +/-4000 (400 deg left)."""
+    import record_episodes as r
+    from excavator_control import arm_config, drive_config
+    assert r.SWING_RANGE == drive_config.SWING_LIMITS_COUNTS == (-4000, 1500)
+    assert r.SWING_MAX_SPEED == drive_config.SWING_MAX_SPEED
+    assert r.SWING_ID == drive_config.SWING_ID
+    assert r.ROD_SPEED_MM_S == arm_config.DEFAULT_ROD_SPEED_MM_S
+    assert {n: r.ACTUATORS[n][2] for n in r.ACTUATORS} == \
+        {n: arm_config.JOINTS[n].channel for n in arm_config.JOINTS}
+
+
+def test_swing_range_may_narrow_never_widen():
+    from record_episodes import check_swing_range
+    check_swing_range((-4000, 1500))
+    check_swing_range((-1000, 1000))                    # narrower: fine
+    for bad in [(-4000, 4000), (-5000, 1500), (500, 100)]:
+        with pytest.raises(SystemExit):
+            check_swing_range(bad)

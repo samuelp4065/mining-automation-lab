@@ -73,6 +73,7 @@ sys.path.insert(0, str(HERE.parent / "actuators"))
 from actuator_teleop import JOINTS as ACTUATORS  # noqa: E402
 from actuator_teleop import SERVO_RANGE, STATE_FILE, STROKE_MM, save_positions  # noqa: E402
 from excavator_control.pca9685 import PCAServo  # noqa: E402  (on sys.path via actuator_teleop)
+from excavator_control import arm_config, drive_config  # noqa: E402
 from leader import (CALIBRATION_FILE, DEFAULT_BAUD, DEFAULT_IDS, DEFAULT_PORT,  # noqa: E402
                     DEFAULT_UDP_PORT, LINK_TIMEOUT_S, FakeLeader, FeetechLeader,
                     JointCalibration, LeaderLost, UdpLeader, load_calibration,
@@ -80,16 +81,19 @@ from leader import (CALIBRATION_FILE, DEFAULT_BAUD, DEFAULT_IDS, DEFAULT_PORT,  
 
 JOINT_NAMES = ("boom", "arm", "bucket", "swing")
 DATA_DIR = HERE / "data"
-ROD_SPEED_MM_S = 8.0                    # L16-150:1 at 6 V, see docs/actuators.md
+# Hardware constants come from excavator_control, shared with actuator_teleop,
+# excavator_teleop, dig_cycle and the arm_controller / joint_state_bridge nodes, so
+# the leader teleop cannot drift from them (it once had its own swing range of +/-4000).
+ROD_SPEED_MM_S = arm_config.DEFAULT_ROD_SPEED_MM_S   # position estimate; see arm_config
 
 # Swingdrive: LSS bus shared with the tracks (see README "Hardware topology").
-SWING_ID = 2
-SWING_PORT = "/dev/ttyUSB0"
-# The only swing positions known to have been used on this machine: dig_V2.py's
-# turn_left() / turn_right(). LSS positions count from where the servo was at
-# power-up, so these are relative to that, not to a fixed cab heading.
-SWING_RANGE = (-4000, 4000)             # tenths of a degree; higher = further left
-SWING_MAX_SPEED = 50                    # dig_V2.py: "more realistic for motion"
+SWING_ID = drive_config.SWING_ID
+SWING_PORT = drive_config.DEFAULT_PORT
+# The only swing range this machine is known to have reached (dig_V2's turn targets).
+# LSS positions count from where the servo was at power-up, so this is relative to
+# that, not to a fixed cab heading. --swing-range may narrow it, never widen it.
+SWING_RANGE = drive_config.SWING_LIMITS_COUNTS       # tenths of a degree; higher = left
+SWING_MAX_SPEED = drive_config.SWING_MAX_SPEED
 
 
 # ---------------------------------------------------------------------------- followers
@@ -506,6 +510,14 @@ def load_start_angles(args):
     return {name: args.start for name in names}, f"rod estimate starts at {args.start}"
 
 
+def check_swing_range(swing_range, limits=SWING_RANGE):
+    """Refuse a --swing-range outside the known-safe swing limits, rather than clamp it."""
+    lo, hi = swing_range
+    if not (limits[0] <= lo < hi <= limits[1]):
+        raise SystemExit(f"--swing-range {lo:.0f},{hi:.0f} is outside the known-safe swing "
+                         f"range {limits[0]},{limits[1]} (drive_config.SWING_LIMITS_COUNTS)")
+
+
 def parse_range(text):
     low, high = (float(v) for v in text.split(","))
     if not low < high:
@@ -541,8 +553,10 @@ def main(argv=None):
     p.add_argument("--reset", action="store_true", help="ignore the shared state file")
     p.add_argument("--swing-port", default=SWING_PORT, help=f"LSS bus (default {SWING_PORT})")
     p.add_argument("--swing-range", type=parse_range, default=SWING_RANGE,
-                   help=f"LSS positions LOW,HIGH the swing leader maps onto "
-                        f"(default {SWING_RANGE[0]},{SWING_RANGE[1]}; higher = left)")
+                   help=f"LSS positions LOW,HIGH the swing leader maps onto, inside "
+                        f"{SWING_RANGE[0]},{SWING_RANGE[1]} (the default; higher = left). "
+                        f"Narrow it for first runs; widen the limit in drive_config.py only "
+                        f"after checking the cab, hoses and wiring clear further out.")
     p.add_argument("--swing-deadband", type=float, default=10,
                    help="LSS units (tenths of a degree, default 10)")
     p.add_argument("--swing-max-speed", type=int, default=SWING_MAX_SPEED)
@@ -601,6 +615,7 @@ def main(argv=None):
         name: make_actuator_follower(pca, ch, (low, high), start[name], args.deadband)
         for name, (_, _, ch, (low, high)) in ACTUATORS.items()
     }
+    check_swing_range(args.swing_range)
     followers["swing"] = SwingFollower(swing_servo, args.swing_range,
                                        args.swing_deadband, args.swing_max_speed)
     lo, hi = args.swing_range
