@@ -10,23 +10,31 @@ nav_order: 5
 
 ## The SLAM pipeline
 
-The bringup launch runs:
+The map is built once, then localised against:
 
 ```mermaid
 flowchart LR
-    A["RealSense D435i"] --> B["rgbd_sync"]
-    B --> C["rgbd_odometry"]
-    C --> D["rtabmap"]
-    D --> E["2D occupancy grid"]
-    E --> F["nav2"]
+    A["RealSense D435i"] --> B["point cloud"]
+    B --> C["/scan<br>0.60 m and up, to 8 m"]
+    C --> D["slam_toolbox<br>2D occupancy grid"]
+    D --> E["saved map"]
+    E --> F["AMCL + nav2"]
 ```
 
-Configured with `Reg/Force3DoF=true` and `Grid/3D=false`, which yields a 2D occupancy
-grid. That is the correct representation for a tracked vehicle, and it is what nav2 can
-plan on.
+A 2D occupancy grid is the correct representation for a tracked vehicle, and it is what
+nav2 can plan on. The scan holds only points at obstacle height, so the floor never
+enters the map. Odometry is the track encoders fused with the camera's gyro.
+
+**Bumps.** Heights are measured from `base_footprint`, and `tilt_publisher` keeps that
+frame level using the camera's IMU. Without it, dipping the nose by more than about 4°
+turns the gravel ahead into a wall: replaying recorded depth with simulated bumps gave
+60–118 false scan beams out of about 130, and none with leveling. It is on in all three
+launch files below; `level:=false` turns it off. If the IMU stops, so do the scan and nav2.
 
 ```bash
-ros2 launch excavator_bringup full_launch.py
+ros2 launch excavator_bringup nav2_mapping.launch.py   # map by sending nav2 goals
+ros2 launch excavator_bringup mapping.launch.py        # or SLAM only, you drive
+ros2 launch excavator_bringup navigation.launch.py     # from then on
 ```
 
 ---
@@ -35,7 +43,7 @@ ros2 launch excavator_bringup full_launch.py
 
 This is the one architectural rule worth repeating.
 
-The RTAB-Map occupancy grid is **downsampled and drift-accumulating**. That is acceptable
+The occupancy grid is **downsampled and drift-accumulating**. That is acceptable
 for planning a route across a work site. It is not acceptable for placing a bucket.
 
 Dig targets are extracted by transforming the **live aligned depth frame** into the arm
@@ -57,14 +65,6 @@ exercised without a camera or a machine.
 
 ---
 
-## Mapping a known site
-
-For sites whose shape is already known, an occupancy map can be authored directly rather
-than driven and built:
-
-```bash
-python3 tools/mapping/occupancy_map.py
-```
 ## Limestone interlock
 
 `limestone_monitor` stops forward motion when the ground ahead is not limestone. It runs
@@ -103,6 +103,14 @@ replayed frames, not yet while driving.
 
 ---
 
+## Mapping a known site
+
+For sites whose shape is already known, an occupancy map can be authored directly rather
+than driven and built:
+
+```bash
+python3 tools/mapping/occupancy_map.py
+```
 
 It supports polygon boundaries for irregular, L-shaped sites, and emits a nav2-compatible
 map.

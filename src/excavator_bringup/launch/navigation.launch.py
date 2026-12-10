@@ -14,6 +14,19 @@ Odometry comes from an EKF fusing track encoders (translation) with the D435i
 gyro (heading) -- see config/ekf.yaml for why that split matters on a
 skid-steer machine. Pass use_ekf:=false to fall back to raw track odometry,
 which will drift in yaw on every turn.
+
+Driving is opt-in
+-----------------
+By default nothing subscribes to the /cmd_vel nav2 publishes: the full stack
+plans, localises and builds costmaps, but the tracks never turn. That is the
+dry run -- send a goal and check the path in RViz and the sign of /cmd_vel
+before trusting it with the machine. drive:=true adds motor_node, gated by
+proximity_monitor and limestone_monitor exactly as in proximity_drive.launch.py
+(limestone:=false switches the second one off):
+
+    ros2 launch excavator_bringup navigation.launch.py drive:=true
+
+Goals: RViz's "Nav2 Goal" tool, or tools/navigation/nav_goal.py.
 """
 
 import os
@@ -39,6 +52,7 @@ def generate_launch_description():
     params_file = LaunchConfiguration("params_file")
     ekf_file = LaunchConfiguration("ekf_file")
     use_ekf = LaunchConfiguration("use_ekf")
+    drive = LaunchConfiguration("drive")
 
     description = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(PathJoinSubstitution([
@@ -84,7 +98,31 @@ def generate_launch_description():
         }.items(),
     )
 
+    # motor_node behind the interlocks. They sit underneath nav2, not instead
+    # of it: the costmaps steer around what they can see, and these stop
+    # forward travel if something is close ahead anyway, or if the ground ahead
+    # is not limestone, which no costmap knows.
+    track_drive = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(PathJoinSubstitution([
+            FindPackageShare("excavator_bringup"), "launch", "proximity_drive.launch.py",
+        ])),
+        condition=IfCondition(drive),
+        launch_arguments={
+            "camera": "false",
+            # A ceiling, not a target: nav2's limits in nav2_params.yaml
+            # (0.11 m/s, 0.4 rad/s) come to ~28 rpm. Raising one without the
+            # other either clips nav2's turns or lets it plan arcs the tracks
+            # cannot follow.
+            "max_rpm": "30.0",
+        }.items(),
+    )
+
     return LaunchDescription([
+        # Before the includes: they default it to false, and the first one wins.
+        DeclareLaunchArgument(
+            "level", default_value="true",
+            description="Level the scan and costmaps with the camera's IMU, so a "
+                        "bump does not turn the floor ahead into a wall."),
         DeclareLaunchArgument(
             "map", default_value=os.path.expanduser("~/maps/pit_map.yaml"),
             description="Saved map from the one-time mapping.launch.py run."),
@@ -98,9 +136,15 @@ def generate_launch_description():
             "use_ekf", default_value="true",
             description="Fuse track odometry with the IMU. False uses raw track "
                         "odometry, which drifts in yaw on every skid-steer turn."),
+        DeclareLaunchArgument(
+            "drive", default_value="false",
+            description="true connects /cmd_vel to the tracks (motor_node + "
+                        "proximity and limestone interlocks). false is a dry run: nav2 "
+                        "plans and commands, nothing moves."),
         description,
         sensors,
         odometry,
         ekf,
         nav2,
+        track_drive,
     ])

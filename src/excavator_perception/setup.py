@@ -25,6 +25,7 @@ setup(
             'limestone_monitor = excavator_perception.limestone_monitor:main',
             'fake_depth = excavator_perception.fake_depth:main',
             'gyro_bias_node = excavator_perception.gyro_bias_node:main',
+            'tilt_publisher = excavator_perception.tilt_publisher:main',
             'map_autosaver = excavator_perception.map_autosaver:main',
         ],
     },

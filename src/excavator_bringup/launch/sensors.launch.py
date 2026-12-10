@@ -1,10 +1,10 @@
-"""RealSense + depth-to-scan conversion, shared by mapping and navigation.
+"""RealSense + cloud-to-scan conversion, shared by mapping and navigation.
 
-The camera feeds two consumers with different needs:
+The point cloud feeds two consumers with different needs:
 
-  * depth image -> depthimage_to_laserscan -> /scan
-        AMCL and slam_toolbox are 2D and require a LaserScan. The conversion
-        throws height away, which is fine for localisation.
+  * point cloud -> pointcloud_to_laserscan -> /scan
+        AMCL and slam_toolbox are 2D and require a LaserScan. Only points at
+        obstacle height enter it, so the floor cannot.
 
   * point cloud -> nav2 voxel layers
         Height is exactly what distinguishes a limestone pile from a wall, so
@@ -12,16 +12,31 @@ The camera feeds two consumers with different needs:
         costs CPU; the decimation filter below keeps it affordable on an Orin.
 """
 
+from ament_index_python.packages import PackageNotFoundError, get_package_prefix
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
+def _require_scan_package():
+    """Name the fix, instead of launch's bare "package not found"."""
+    try:
+        get_package_prefix("pointcloud_to_laserscan")
+    except PackageNotFoundError:
+        raise RuntimeError(
+            "pointcloud_to_laserscan is not installed, so there is no /scan. Run: "
+            "sudo apt install ros-humble-pointcloud-to-laserscan") from None
+
+
 def generate_launch_description():
-    scan_height = LaunchConfiguration("scan_height")
+    _require_scan_package()
+    scan_min_height = LaunchConfiguration("scan_min_height")
+    scan_range_max = LaunchConfiguration("scan_range_max")
 
     realsense = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -71,41 +86,72 @@ def generate_launch_description():
         ],
     )
 
-    depth_to_scan = Node(
-        package="depthimage_to_laserscan",
-        executable="depthimage_to_laserscan_node",
-        name="depthimage_to_laserscan",
+    # Keeps base_footprint level on a bump, so the heights below stay heights
+    # above ground. Uses the raw IMU, not /imu/data: that one waits for track
+    # odometry, and this must not.
+    tilt = Node(
+        package="excavator_perception",
+        executable="tilt_publisher",
+        name="tilt_publisher",
+        output="screen",
+        condition=IfCondition(LaunchConfiguration("level")),
+    )
+
+    # The scan is cut from the cloud by HEIGHT above base_footprint, not by
+    # image row. depthimage_to_laserscan takes the middle rows of the depth
+    # image, and with the camera ~0.19 m up and pitched 5 deg down those rows
+    # land on the gravel 1.2-3.3 m out: every beam was floor, and SLAM matched
+    # a ring of it that moved with the machine.
+    cloud_to_scan = Node(
+        package="pointcloud_to_laserscan",
+        executable="pointcloud_to_laserscan_node",
+        name="pointcloud_to_laserscan",
         output="screen",
         parameters=[{
-            "output_frame": "camera_link_optical",
-            "range_min": 0.30,      # D435i is blind closer than this
-            # Not 8 m: the camera is pitched ~5 deg down at 0.56 m, so the scan
-            # rows reach the floor 5-8 m out and slam_toolbox maps it as a wall.
-            # 3.5 m stays clear of the floor even if the pitch is off by 2 deg.
-            # It also bounds the noise: measured scan jitter is ~5 cm at 2.2 m
-            # and grows with range squared (~14 cm at 3.5 m, ~40 cm at 6 m).
-            # The realsense spatial/temporal filters were tried and did not
-            # reduce it, so they are left off to save CPU.
-            "range_max": 3.5,
-            "scan_height": scan_height,
+            # Level and on the floor, so min_height means height above ground.
+            # This trusts the URDF camera mount: tools/navigation/check_floor.py.
+            "target_frame": "base_footprint",
+            "transform_tolerance": 0.05,
+            "min_height": ParameterValue(scan_min_height, value_type=float),
+            "max_height": 2.0,
+            # Forward half only. The camera sees ~70 deg of it, and the cab may
+            # be swung up to ~50 deg before its view leaves this window.
+            "angle_min": -1.5708,
+            "angle_max": 1.5708,
+            "angle_increment": 0.0087,      # 0.5 deg
             "scan_time": 0.033,
+            "range_min": 0.50,              # nearer is the machine's own bucket and stick
+            "range_max": ParameterValue(scan_range_max, value_type=float),
+            "use_inf": True,                # nothing seen = no return, never a wall at max range
         }],
         remappings=[
-            ("depth", "/camera/camera/aligned_depth_to_color/image_raw"),
-            ("depth_camera_info", "/camera/camera/aligned_depth_to_color/camera_info"),
+            ("cloud_in", "/camera/camera/depth/color/points"),
             ("scan", "/scan"),
         ],
     )
 
     return LaunchDescription([
         DeclareLaunchArgument(
-            "scan_height", default_value="20",
-            description="Rows of the depth image collapsed into the scan. Too "
-                        "tall and a downward-tilted camera folds the ground "
-                        "into the scan, making open floor look like a wall.",
-        ),
+            "level", default_value="false",
+            description="Level base_footprint with the camera's IMU. Must match "
+                        "description.launch.py's level; mapping and navigation set both."),
+        # 2026-12-10, from recorded depth: the far walls of the pit room are 6-10 m
+        # away, so the old 5 m limit left SLAM ~6 beams to match. 8 m gives ~100.
+        # The floor enters the scan where tilt error * range reaches min_height;
+        # 0.60 m allows 4 deg at 8 m, against 2-3 deg of IMU error and bed slope.
+        DeclareLaunchArgument(
+            "scan_min_height", default_value="0.60",
+            description="Lowest point, metres above the floor, that enters /scan. "
+                        "Things between this and min_obstacle_height in "
+                        "nav2_params.yaml (0.40) are missing from the map, but "
+                        "the costmaps still see them live."),
+        DeclareLaunchArgument(
+            "scan_range_max", default_value="8.0",
+            description="Furthest /scan return, metres. D435i depth noise grows "
+                        "with range squared: measured ~23 cm at 7-8 m."),
         realsense,
         gyro_bias,
         imu_filter,
-        depth_to_scan,
+        tilt,
+        cloud_to_scan,
     ])

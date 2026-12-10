@@ -9,12 +9,18 @@
   these on the real machine before trusting any costmap.
 
   Frame layout:
-    base_footprint        ground plane under the chassis centre (nav2's ground ref)
+    base_footprint        ground plane under the chassis centre (nav2's ground ref), always level
+      base_tilt           the same point, tilted with the machine  (see TILT note)
       base_link           chassis centre
         left/right_track
         cab_link          rotates with the swingdrive (LSS ID 2)
           boom -> stick -> bucket
           camera_link     RealSense D435i  (see CAMERA MOUNT note)
+
+  TILT: base_footprint to base_tilt is the machine's roll and pitch. By default
+  it is fixed at zero here. With level:=true this file leaves base_footprint out
+  and tilt_publisher (excavator_perception) supplies that transform from the
+  camera's IMU; mapping and navigation do that.
 
   CAMERA MOUNT: this file mounts the camera on cab_link, so it swings with the
   cab. That is only correct if the swingdrive angle is published as a joint
@@ -48,7 +54,14 @@
   <!-- ==== MEASURE: camera mount, relative to cab_link ==== -->
   <xacro:property name="cam_x"     value="0.20"/>        <!-- MEASURE m, forward -->
   <xacro:property name="cam_y"     value="0.00"/>        <!-- MEASURE m, lateral -->
-  <xacro:property name="cam_z"     value="0.25"/>        <!-- MEASURE m, up -->
+  <!-- cam_z set 2026-12-10 from the floor: with the placeholder 0.25, a plane fit to
+       the D435i point cloud put the gravel floor at +0.36 m in base_footprint, so nav2
+       marked the whole floor as obstacles. -0.11 puts the camera ~0.19 m above the
+       ground, as measured. Negative only because the chassis/cab heights above are
+       still placeholders: if you measure those, re-derive cam_z so the camera stays
+       ~0.19 m up, and re-check with tools/navigation/check_floor.py. The camera to
+       arm_base_frame offset is NOT measured; do not dig from it until it is. -->
+  <xacro:property name="cam_z"     value="-0.11"/>       <!-- m, up from cab_link -->
   <!-- cam_pitch measured 2026-10-28 from the D435i accelerometer at rest: gravity sits
        5.1 deg off the camera's vertical axis. The IMU is factory-uncalibrated, so trust
        this to about +-2 deg; re-measure if the mount is touched. -->
@@ -71,13 +84,21 @@
   </xacro:macro>
 
   <!-- ============ base ============ -->
-  <link name="base_footprint"/>
+  <xacro:arg name="level" default="false"/>
+  <link name="base_tilt"/>
+  <xacro:unless value="$(arg level)">
+    <link name="base_footprint"/>
+    <joint name="base_footprint_to_base_tilt" type="fixed">
+      <parent link="base_footprint"/>
+      <child  link="base_tilt"/>
+    </joint>
+  </xacro:unless>
 
   <xacro:box_link name="base_link" x="${chassis_length}" y="${chassis_width}"
                   z="${chassis_height}" material="steel"/>
 
-  <joint name="base_footprint_to_base_link" type="fixed">
-    <parent link="base_footprint"/>
+  <joint name="base_tilt_to_base_link" type="fixed">
+    <parent link="base_tilt"/>
     <child  link="base_link"/>
     <origin xyz="0 0 ${ground_clearance + chassis_height/2}" rpy="0 0 0"/>
   </joint>

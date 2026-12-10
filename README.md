@@ -86,8 +86,8 @@ purpose — see [Pipeline](#pipeline).
 On the machine:
 
 ```bash
-ros2 launch excavator_bringup mapping.launch.py           # ONE TIME: build the pit map
-ros2 run nav2_map_server map_saver_cli -f ~/maps/pit_map
+ros2 launch excavator_bringup nav2_mapping.launch.py drive:=true   # ONE TIME: build the pit map
+python3 tools/navigation/nav_goal.py 1.0 0                         # nav2 drives; map saves itself
 
 ros2 launch excavator_bringup navigation.launch.py map:=~/maps/pit_map.yaml
 ```
@@ -316,10 +316,16 @@ would accumulate drift through every shift for no benefit, since the pit does no
 change shape.
 
 ```bash
-ros2 launch excavator_bringup mapping.launch.py           # drive the whole working area
-ros2 run nav2_map_server map_saver_cli -f ~/maps/pit_map  # then never map again
-ros2 launch excavator_bringup navigation.launch.py map:=~/maps/pit_map.yaml
+# map it once, either way; the map saves itself to ~/maps/pit_map
+ros2 launch excavator_bringup nav2_mapping.launch.py drive:=true   # nav2 drives to goals you send
+ros2 launch excavator_bringup mapping.launch.py                    # or SLAM only, you drive
+
+# from then on
+ros2 launch excavator_bringup navigation.launch.py map:=$HOME/maps/pit_map.yaml drive:=true
 ```
+
+`drive:=true` moves the tracks. Without it both nav2 launches are dry runs. Goals are sent
+with [`tools/navigation/nav_goal.py`](tools/navigation/README.md).
 
 ### Why not RTAB-Map
 
@@ -361,7 +367,7 @@ instead, and both costmaps use `VoxelLayer` with two sources doing different job
 | Point cloud | **marks**, height-filtered | Height separates material from obstacle |
 | `/scan` | **clears** only, never marks | So it cannot reintroduce what the filter removed |
 
-Bands, measured above `base_footprint`:
+Bands, measured above `base_footprint`, which `tilt_publisher` keeps level on bumps:
 
 | Height | Interpretation |
 | ------ | -------------- |

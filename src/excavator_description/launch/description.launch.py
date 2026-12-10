@@ -8,6 +8,9 @@ base_link -> camera to interpret the laser scan.
     ros2 launch excavator_description description.launch.py joint_mode:=simulate
     ros2 launch excavator_description description.launch.py use_arm:=true   # + boom/arm/bucket driver
 
+level:=true hands the machine's tilt to tilt_publisher; mapping.launch.py and
+navigation.launch.py set it. On its own this file keeps the machine level.
+
 use_arm:=true starts excavator_control's arm_controller, which owns the
 PCA9685 and publishes the arm's estimated joint angles; joint_state_bridge
 then publishes only the swing. It holds the PCA9685, so stop actuator_teleop,
@@ -35,7 +38,8 @@ def generate_launch_description():
 
     # ParameterValue(..., value_type=str) is required: without it launch tries
     # to parse the xacro output as YAML and dies on the XML.
-    robot_description = ParameterValue(Command(["xacro ", xacro_file]), value_type=str)
+    robot_description = ParameterValue(Command(
+        ["xacro ", xacro_file, " level:=", LaunchConfiguration("level")]), value_type=str)
 
     return LaunchDescription([
         DeclareLaunchArgument(
@@ -43,6 +47,11 @@ def generate_launch_description():
             description="'hardware' reads the swingdrive over the LSS bus; "
                         "'simulate' publishes fixed angles with no serial port."),
         DeclareLaunchArgument("use_sim_time", default_value="false"),
+        DeclareLaunchArgument(
+            "level", default_value="false",
+            description="true leaves base_footprint out of the URDF, for "
+                        "tilt_publisher to publish from the camera's IMU. Needs "
+                        "it running, or nothing can find base_footprint."),
         DeclareLaunchArgument(
             "use_arm", default_value="false",
             description="Start arm_controller for the boom/arm/bucket (PCA9685). "

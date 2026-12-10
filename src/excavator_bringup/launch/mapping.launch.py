@@ -3,6 +3,9 @@
     ros2 launch excavator_bringup mapping.launch.py
     # drive the machine over the whole working area, then Ctrl-C
 
+This is SLAM only: it starts no motor driver. To drive by sending nav2 goals
+while the map builds, use nav2_mapping.launch.py, which includes this file.
+
 The map saves itself: map_autosaver writes ~/maps/pit_map.{pgm,yaml} every 30 s
 and once more on Ctrl-C, then copies it to the laptop (send_to). That copy
 needs an SSH key on the laptop, set up once with ssh-copy-id; the result is in
@@ -22,6 +25,7 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, NotSubstitution, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
@@ -75,7 +79,9 @@ def generate_launch_description():
             "scan_topic": "/scan",
             "mode": "mapping",
             "resolution": 0.05,
-            "max_laser_range": 3.5,       # = depthimage_to_laserscan range_max; see sensors.launch.py
+            # Declared by sensors.launch.py, so the scan and the map agree.
+            "max_laser_range": ParameterValue(
+                LaunchConfiguration("scan_range_max"), value_type=float),
             "minimum_travel_distance": 0.2,
             "minimum_travel_heading": 0.2,
         }],
@@ -93,6 +99,11 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        # Before the includes: they default it to false, and the first one wins.
+        DeclareLaunchArgument(
+            "level", default_value="true",
+            description="Level the scan and costmaps with the camera's IMU, so a "
+                        "bump does not turn the floor ahead into a wall."),
         DeclareLaunchArgument("use_ekf", default_value="true"),
         DeclareLaunchArgument("ekf_file", default_value=default_ekf),
         DeclareLaunchArgument("map_path", default_value=os.path.expanduser("~/maps/pit_map"),

@@ -33,9 +33,8 @@ from the live aligned depth frame transformed into the arm base frame — never 
 
 ```mermaid
 flowchart LR
-    A["RealSense D435i"] --> B["rgbd_sync"]
-    B --> C["rgbd_odometry"]
-    C --> D["rtabmap<br>2D occupancy grid"]
+    A["RealSense D435i"] --> B["/scan<br>obstacle height"]
+    B --> D["slam_toolbox<br>2D occupancy grid"]
     D --> E["nav2<br>drive to site"]
     A --> F["live aligned depth"]
     F --> G["dig target<br>in arm base frame"]
@@ -63,7 +62,7 @@ flowchart LR
 | Actuator control | Working through the PCA9685, motion confirmed |
 | Track drive and odometry | Working; RPM-per-m/s scale factor uncalibrated |
 | SLAM and mapping | Working; no IMU fusion yet |
-| Limestone interlock | Working on the live camera at standstill; not yet tested while driving |
 | Proximity interlock | Working, with a synthetic depth source for testing |
+| Limestone interlock | Working on the live camera at standstill; not yet tested while driving |
 | Bucket calibration | **Open** — convention mismatch, needs one measurement |
 | Autonomous dig cycle | **Open** — a working sequence exists but is time-sequenced with no completion feedback |

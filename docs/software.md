@@ -14,7 +14,7 @@ nav_order: 6
 |---|---|
 | `excavator_kinematics` | Closed-form 3-link planar IK/FK and joint calibration. Pure Python, no ROS or hardware |
 | `excavator_control` | LSS servo bus, track drive, swingdrive, linear actuators, teleop |
-| `excavator_perception` | ArUco detection, depth-based dig-target extraction, proximity interlock |
+| `excavator_perception` | ArUco detection, depth-based dig-target extraction, proximity and limestone interlocks |
 | `excavator_description` | URDF/xacro description and TF tree |
 | `excavator_bringup` | Launch files and RViz configs |
 
@@ -28,6 +28,8 @@ nav_order: 6
 | `teleop_keyboard` | control | Keyboard drive |
 | `aruco_localizer` | perception | Map pose from surveyed ArUco markers |
 | `proximity_monitor` | perception | Obstacle interlock |
+| `tilt_publisher` | perception | Keeps `base_footprint` level on bumps, from the camera's IMU |
+| `limestone_monitor` | perception | Interlock that stops when the ground ahead is not limestone |
 | `fake_depth` | perception | Synthetic depth for testing without a camera |
 | `ik_repl` | kinematics | Pose → angles → servo commands, no hardware |
 
