@@ -147,6 +147,25 @@ def parse_target(tokens, waypoints):
     raise ValueError("give a waypoint name, or X Y, or X Y YAW_DEG")
 
 
+def marker_target(marker_x, marker_y, marker_yaw_deg, standoff, angle_deg=0.0, name=None):
+    """Stand `standoff` metres out from a wall marker, facing it.
+
+    marker_yaw_deg is the way the printed face points, as in the marker map, so
+    the goal lies out along that direction. angle_deg swings the goal round the
+    marker, counter-clockwise seen from above: 0 parks straight in front.
+    Straight in front is where the localizer trusts a lone marker least (it
+    wants >= 25 deg), so use ~35 to arrive where that marker can still fix the pose.
+
+    The distance is from base_footprint (the chassis centre), not the camera.
+    """
+    if not standoff > 0:
+        raise ValueError(f"standoff must be positive, got {standoff}")
+    a = math.radians(marker_yaw_deg + angle_deg)
+    x = marker_x + standoff * math.cos(a)
+    y = marker_y + standoff * math.sin(a)
+    return Target(x, y, math.degrees(math.atan2(marker_y - y, marker_x - x)), name)
+
+
 def heading_deg(x0, y0, x1, y1, min_distance=0.05):
     """Bearing from (x0, y0) to (x1, y1), degrees CCW from +x; None if too close.
 

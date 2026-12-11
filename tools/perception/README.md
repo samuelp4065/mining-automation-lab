@@ -140,17 +140,17 @@ pose of `base_footprint` in the map, and logs where the other markers are
 relative to the robot.
 
 ```bash
-# 1. Print the markers listed in the map file (true size; print at 100%)
-python3 tools/perception/make_aruco_markers.py --out ~/markers
-# 2. Measure the printed black square, survey each marker, edit
-#    src/excavator_perception/config/aruco_map.yaml (instructions inside)
-# 3. Run alongside navigation.launch.py -- it re-seeds AMCL when AMCL is lost
-ros2 run excavator_perception aruco_localizer --ros-args -p correct_amcl:=true -p debug_image:=true
+python3 tools/perception/make_aruco_markers.py --out ~/markers    # print at 100%, measure
+python3 tools/navigation/aruco_survey.py --size 0.148             # the machine measures where they are
+ros2 launch excavator_bringup navigation.launch.py aruco:=true    # AMCL re-seeded from them
 ```
 
+The whole pipeline -- hanging height, how to survey, what the errors mean -- is
+in [tools/navigation/README.md](../navigation/README.md#aruco-markers).
 Positions must be in the **navigation map's frame** (the saved slam_toolbox
-map), not a tape-measure origin of your choosing. Park in front of each marker
-with AMCL localised and read its centre off RViz.
+map), not a tape-measure origin of your choosing, which is why the survey
+measures them from the AMCL-localised machine. The package's
+`config/aruco_map.yaml` is a made-up example (`placeholder: true`).
 
 What decides accuracy, measured in simulation with 0.5 px corner noise:
 

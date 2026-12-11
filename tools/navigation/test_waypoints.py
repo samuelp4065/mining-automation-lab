@@ -4,8 +4,8 @@ import pytest
 
 from waypoints import (
     Target, Waypoint, angle_diff_deg, heading_deg, initial_pose_covariance, load_waypoints,
-    parse_target, quaternion_to_yaw, resolve_yaw_deg, save_waypoint, validate_name,
-    yaw_to_quaternion,
+    marker_target, parse_target, quaternion_to_yaw, resolve_yaw_deg, save_waypoint,
+    validate_name, yaw_to_quaternion,
 )
 
 
@@ -160,3 +160,34 @@ def test_initial_pose_covariance_matches_rviz_defaults():
     assert cov[0] == pytest.approx(0.25) and cov[7] == pytest.approx(0.25)
     assert cov[35] == pytest.approx(0.0685, abs=1e-3)    # RViz: 0.06853891945200942
     assert sum(1 for c in cov if c) == 3
+
+
+# ---- marker goals ------------------------------------------------------------------
+
+def test_marker_goal_stands_in_front_facing_it():
+    # A marker on the far wall at x=6, its face pointing back along -x.
+    t = marker_target(6.0, 1.0, 180.0, 1.2, name="marker_3")
+    assert (t.x, t.y) == pytest.approx((4.8, 1.0))
+    assert angle_diff_deg(t.yaw_deg, 0.0) == pytest.approx(0.0, abs=1e-9)    # facing +x, at it
+    assert t.name == "marker_3"
+
+
+def test_marker_goal_swings_round_counter_clockwise():
+    # Face pointing +y; +90 deg swings the goal round to the -x side.
+    t = marker_target(0.0, 0.0, 90.0, 1.0, angle_deg=90.0)
+    assert (t.x, t.y) == pytest.approx((-1.0, 0.0), abs=1e-9)
+    assert angle_diff_deg(t.yaw_deg, 0.0) == pytest.approx(0.0, abs=1e-9)
+
+
+@pytest.mark.parametrize("angle", [-35.0, 0.0, 35.0])
+def test_marker_goal_is_standoff_away_and_looking_at_it(angle):
+    t = marker_target(2.0, -1.0, -90.0, 1.3, angle_deg=angle)
+    assert math.hypot(t.x - 2.0, t.y + 1.0) == pytest.approx(1.3)
+    bearing = math.degrees(math.atan2(-1.0 - t.y, 2.0 - t.x))
+    assert angle_diff_deg(t.yaw_deg, bearing) == pytest.approx(0.0, abs=1e-9)
+
+
+@pytest.mark.parametrize("standoff", [0.0, -1.0, float("nan")])
+def test_marker_goal_needs_a_positive_standoff(standoff):
+    with pytest.raises(ValueError):
+        marker_target(0.0, 0.0, 0.0, standoff)

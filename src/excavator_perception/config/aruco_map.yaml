@@ -1,11 +1,20 @@
 # ArUco marker map: where each marker physically is, in the navigation map frame.
 #
-# EVERY POSITION BELOW IS A PLACEHOLDER. Replace with surveyed values.
+# THIS IS AN EXAMPLE. Every position is made up, and `placeholder: true` makes
+# aruco_localizer refuse to correct AMCL or publish TF from it: a fix from a
+# made-up map is a confident pose in the wrong place.
+#
+# The real map is written by the survey, into ~/maps next to the nav map it
+# belongs to (see tools/navigation/README.md, "ArUco markers"):
+#
+#   python3 tools/navigation/aruco_survey.py --size 0.148     # the MEASURED black square
+#
+# This file still decides what make_aruco_markers.py prints (dictionary, ids,
+# size), and documents the format the survey writes.
 #
 # Frame: must be the frame of the map you navigate in (the saved slam_toolbox
-# map, if you use AMCL). The easiest way to survey in that frame: localise
-# with AMCL, park in front of a marker, and read the marker's position off
-# RViz ("Publish Point" tool, click the marker's centre in the point cloud).
+# map). The survey gets this right by construction: it localises the camera
+# with AMCL on that map.
 #
 #   xyz:      centre of the printed black square, metres. z is height above
 #             the floor -- measure it; a wrong height is caught (fixes get
@@ -15,7 +24,12 @@
 #             the origin has yaw 180.
 #   size:     optional per-marker override of marker_size.
 #
-# Markers are assumed vertical (on walls, posts, or the corners of the pit).
+# Markers are assumed vertical (on walls, posts, or the corners of the pit)
+# and upright: the printed label below the square.
+#
+# Height: hang the centres ~0.30 m above the floor. The camera is ~0.19 m up
+# and pitched 5 deg down, so 1 m away it sees nothing above ~0.48 m: a marker
+# at 0.5 m is out of the top of the image exactly where it is most useful.
 #
 # marker_size is the edge of the BLACK square only, not the white margin.
 # Measure the print with a ruler: printers scale. A 2% size error is a 2%
@@ -29,13 +43,14 @@
 # 6 x 4 m pit. Place markers so the camera usually sees two at once, and put
 # them at different angles (corners are ideal: two walls, one view).
 
+placeholder: true           # delete only by replacing every position with a surveyed one
 dictionary: DICT_4X4_50     # 4x4 from the online generator: ids match its 50/100/250/1000 options
 frame_id: map
 marker_size: 0.15            # largest 4x4 that fits A4 with its white border; MEASURE the print
 
 markers:
-  - {id: 0, xyz: [6.0,  0.0, 0.50], yaw_deg: 180}   # far wall, centre
-  - {id: 1, xyz: [6.0,  1.8, 0.50], yaw_deg: 225}   # far-left corner, angled in
-  - {id: 2, xyz: [6.0, -1.8, 0.50], yaw_deg: 135}   # far-right corner, angled in
-  - {id: 3, xyz: [0.0,  1.8, 0.50], yaw_deg: -45}   # near-left corner
-  - {id: 4, xyz: [0.0, -1.8, 0.50], yaw_deg: 45}    # near-right corner
+  - {id: 0, xyz: [6.0,  0.0, 0.30], yaw_deg: 180}   # far wall, centre
+  - {id: 1, xyz: [6.0,  1.8, 0.30], yaw_deg: 225}   # far-left corner, angled in
+  - {id: 2, xyz: [6.0, -1.8, 0.30], yaw_deg: 135}   # far-right corner, angled in
+  - {id: 3, xyz: [0.0,  1.8, 0.30], yaw_deg: -45}   # near-left corner
+  - {id: 4, xyz: [0.0, -1.8, 0.30], yaw_deg: 45}    # near-right corner

@@ -7,6 +7,8 @@ degrees counter-clockwise from map +x.
     python3 tools/navigation/nav_goal.py 1.5 0.8          # go there, facing the way it drove
     python3 tools/navigation/nav_goal.py 1.5 0.8 90       # go there, end facing +y
     python3 tools/navigation/nav_goal.py dump             # go to a saved waypoint
+    python3 tools/navigation/nav_goal.py --marker 3       # stand 1.2 m in front of ArUco marker 3
+    python3 tools/navigation/nav_goal.py --marker 3 --standoff 1.0 --angle 35
 
     python3 tools/navigation/nav_goal.py --save dump      # remember where the machine is now
     python3 tools/navigation/nav_goal.py --list
@@ -30,6 +32,7 @@ import argparse
 import math
 import sys
 import time
+from pathlib import Path
 
 import rclpy
 from action_msgs.msg import GoalStatus
@@ -44,11 +47,14 @@ from tf2_ros import Buffer, TransformException, TransformListener
 
 from waypoints import (
     DEFAULT_FILE, Waypoint, angle_diff_deg, initial_pose_covariance, load_waypoints,
-    parse_target, quaternion_to_yaw, resolve_yaw_deg, save_waypoint, yaw_to_quaternion,
+    marker_target, parse_target, quaternion_to_yaw, resolve_yaw_deg, save_waypoint,
+    yaw_to_quaternion,
 )
 
 MAP_FRAME = "map"
 BASE_FRAME = "base_footprint"
+#: Written by aruco_survey.py; in the same map frame as the waypoints.
+DEFAULT_MARKERS = Path.home() / "maps" / "aruco_map.yaml"
 
 _STATUS = {
     GoalStatus.STATUS_SUCCEEDED: "reached",
@@ -59,6 +65,30 @@ _STATUS = {
 
 class Fail(Exception):
     """A user-facing error: printed without a traceback."""
+
+
+def load_marker_target(path, marker_id, standoff, angle_deg):
+    """Target in front of a surveyed marker. Raises ValueError with the fix."""
+    # Imported here: only --marker needs OpenCV and the perception package.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src" / "excavator_perception"))
+    from excavator_perception.aruco_map import MarkerMap
+
+    path = Path(path).expanduser()
+    try:
+        markers = MarkerMap.load(path)
+    except FileNotFoundError:
+        raise ValueError(f"no marker map at {path}: survey the markers first "
+                         "(tools/navigation/aruco_survey.py)") from None
+    except Exception as exc:        # malformed YAML or entries: say which file
+        raise ValueError(f"{path}: {exc}") from None
+    if markers.placeholder:
+        raise ValueError(f"{path} is a placeholder map: its positions are made up")
+    if marker_id not in markers.markers:
+        known = ", ".join(str(i) for i in sorted(markers.markers))
+        raise ValueError(f"no marker {marker_id} in {path} (surveyed: {known})")
+    m = markers.markers[marker_id]
+    return marker_target(m.xyz[0], m.xyz[1], math.degrees(m.yaw), standoff, angle_deg,
+                         name=f"marker {marker_id}")
 
 
 class NavGoal(Node):
@@ -196,6 +226,15 @@ def main(argv=None):
     mode.add_argument("--where", action="store_true", help="print the current map pose")
     mode.add_argument("--set-pose", nargs=3, type=float, metavar=("X", "Y", "YAW_DEG"),
                       help="place AMCL: where the machine is now, in the map frame")
+    ap.add_argument("--marker", type=int, metavar="ID",
+                    help="drive to stand in front of this surveyed ArUco marker, facing it")
+    ap.add_argument("--standoff", type=float, default=1.2,
+                    help="--marker: metres from the marker to the chassis centre (default 1.2)")
+    ap.add_argument("--angle", type=float, default=0.0,
+                    help="--marker: degrees round from straight in front, CCW from above "
+                         "(default 0; ~35 arrives where that marker alone can still fix the pose)")
+    ap.add_argument("--markers", default=str(DEFAULT_MARKERS),
+                    help=f"marker map for --marker (default {DEFAULT_MARKERS})")
     ap.add_argument("--file", default=str(DEFAULT_FILE), help=f"waypoints (default {DEFAULT_FILE})")
     ap.add_argument("--timeout", type=float, help="cancel the goal after this many seconds")
     # Negative coordinates ("-1.5") parse as positionals: argparse only takes
@@ -203,10 +242,12 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     modes = args.save or args.list or args.where or args.set_pose
+    if args.marker is not None and (modes or args.target):
+        ap.error("--marker is a target on its own: no other target or --save/--list/--where/--set-pose")
     if modes and args.target:
         ap.error("give either a target or one of --save/--list/--where/--set-pose")
-    if not modes and not args.target:
-        ap.error("nothing to do: give a target, or --list")
+    if not modes and not args.target and args.marker is None:
+        ap.error("nothing to do: give a target, --marker ID, or --list")
 
     try:
         waypoints = load_waypoints(args.file)
@@ -216,7 +257,10 @@ def main(argv=None):
             for name, w in sorted(waypoints.items()):
                 print(f"  {name:12s} x={w.x:+7.2f}  y={w.y:+7.2f}  yaw={w.yaw_deg:+7.1f} deg")
             return 0
-        target = parse_target(args.target, waypoints) if args.target else None
+        if args.marker is not None:
+            target = load_marker_target(args.markers, args.marker, args.standoff, args.angle)
+        else:
+            target = parse_target(args.target, waypoints) if args.target else None
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

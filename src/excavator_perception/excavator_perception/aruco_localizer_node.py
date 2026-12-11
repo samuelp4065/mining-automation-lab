@@ -21,12 +21,14 @@ Two ways to use the fixes, pick at most one:
       while the EKF carries odom -> base_footprint. Never run this alongside
       AMCL: two owners of one transform make TF flip between them.
 
-The marker positions must be in the frame of the map you navigate in. If
-that is a saved slam_toolbox map, survey the markers in that map's frame
-(drive to each one and read its position off RViz), not from a tape measure
-on an arbitrary origin.
+The marker positions must be in the frame of the map you navigate in, so
+they come from tools/navigation/aruco_survey.py (the machine, localised by
+AMCL, measures them), not from a tape measure on an arbitrary origin. The
+package's own config/aruco_map.yaml is a placeholder example: with it, this
+node runs in pose-only mode, to check detection, and refuses the other two.
 
-    ros2 run excavator_perception aruco_localizer --ros-args -p map_file:=/path/aruco_map.yaml
+    ros2 launch excavator_bringup navigation.launch.py aruco:=true    # the usual way
+    ros2 run excavator_perception aruco_localizer --ros-args -p map_file:=$HOME/maps/aruco_map.yaml
 """
 
 import math
@@ -88,7 +90,14 @@ class ArucoLocalizer(Node):
         p("debug_image", False)
 
         g = lambda name: self.get_parameter(name).value  # noqa: E731
-        self.map = MarkerMap.load(g("map_file"))
+        map_file = os.path.expanduser(g("map_file"))
+        try:
+            self.map = MarkerMap.load(map_file)
+        except FileNotFoundError:
+            raise RuntimeError(
+                f"no marker map at {map_file}. Survey the markers into the nav map first: "
+                "python3 tools/navigation/aruco_survey.py --size <measured black square, m>"
+            ) from None
         self.detector = MarkerDetector(self.map.dictionary)
         self.cfg = AcceptConfig(
             corner_sigma_px=float(g("corner_sigma_px")),
@@ -111,6 +120,19 @@ class ArucoLocalizer(Node):
         self.debug = bool(g("debug_image"))
         if self.correct_amcl and self.publish_tf:
             raise RuntimeError("correct_amcl and publish_tf both set: pick one owner of map->odom")
+        if self.map.placeholder:
+            # A made-up marker position gives a fix that passes every gate and
+            # is still in the wrong place; acting on it moves the machine's
+            # idea of where it is to somewhere it is not.
+            if self.correct_amcl or self.publish_tf:
+                raise RuntimeError(
+                    f"{map_file} is the placeholder example (placeholder: true), so its "
+                    "positions are made up. Refusing to correct AMCL or publish TF from it. "
+                    "Survey the markers (tools/navigation/aruco_survey.py) and pass "
+                    "map_file:=~/maps/aruco_map.yaml")
+            self.get_logger().warn(
+                f"{map_file} is a placeholder map: /aruco/pose shows that markers are "
+                "detected and solved, not where the machine is")
 
         self.bridge = CvBridge()
         self.K = self.dist = None
@@ -141,7 +163,7 @@ class ArucoLocalizer(Node):
 
         self._publish_marker_map()
         self.get_logger().info(
-            f"{len(self.map.markers)} markers from {g('map_file')} "
+            f"{len(self.map.markers)} markers from {map_file} "
             f"({self.map.dictionary}, frame {self.map.frame_id}); "
             f"mode: {'correct_amcl' if self.correct_amcl else 'publish_tf' if self.publish_tf else 'pose only'}")
 

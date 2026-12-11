@@ -27,6 +27,17 @@ proximity_monitor and limestone_monitor exactly as in proximity_drive.launch.py
     ros2 launch excavator_bringup navigation.launch.py drive:=true
 
 Goals: RViz's "Nav2 Goal" tool, or tools/navigation/nav_goal.py.
+
+ArUco markers
+-------------
+aruco:=true adds aruco_localizer with correct_amcl: whenever a marker in
+~/maps/aruco_map.yaml is in good view and AMCL has no pose or disagrees with
+it, AMCL is re-seeded from the marker. That also places AMCL at start-up, so
+--set-pose is only needed when no marker is in view. The marker map comes from
+tools/navigation/aruco_survey.py, run with this launch file and aruco:=false
+(see tools/navigation/README.md):
+
+    ros2 launch excavator_bringup navigation.launch.py aruco:=true
 """
 
 import os
@@ -53,6 +64,7 @@ def generate_launch_description():
     ekf_file = LaunchConfiguration("ekf_file")
     use_ekf = LaunchConfiguration("use_ekf")
     drive = LaunchConfiguration("drive")
+    aruco = LaunchConfiguration("aruco")
 
     description = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(PathJoinSubstitution([
@@ -117,6 +129,21 @@ def generate_launch_description():
         }.items(),
     )
 
+    # Fixes from surveyed markers re-seed AMCL. correct_amcl, never publish_tf:
+    # AMCL already owns map -> odom here, and two owners make TF flip.
+    aruco_localizer = Node(
+        package="excavator_perception",
+        executable="aruco_localizer",
+        name="aruco_localizer",
+        output="screen",
+        condition=IfCondition(aruco),
+        parameters=[{
+            "map_file": LaunchConfiguration("aruco_map"),
+            "correct_amcl": True,
+            "debug_image": LaunchConfiguration("aruco_debug"),
+        }],
+    )
+
     return LaunchDescription([
         # Before the includes: they default it to false, and the first one wins.
         DeclareLaunchArgument(
@@ -141,10 +168,22 @@ def generate_launch_description():
             description="true connects /cmd_vel to the tracks (motor_node + "
                         "proximity and limestone interlocks). false is a dry run: nav2 "
                         "plans and commands, nothing moves."),
+        DeclareLaunchArgument(
+            "aruco", default_value="false",
+            description="Re-seed AMCL from surveyed ArUco markers (aruco_localizer, "
+                        "correct_amcl). Needs aruco_map from tools/navigation/aruco_survey.py; "
+                        "keep false while surveying."),
+        DeclareLaunchArgument(
+            "aruco_map", default_value=os.path.expanduser("~/maps/aruco_map.yaml"),
+            description="Surveyed marker map, in the frame of the map above."),
+        DeclareLaunchArgument(
+            "aruco_debug", default_value="false",
+            description="Publish /aruco/debug_image with detections drawn on."),
         description,
         sensors,
         odometry,
         ekf,
         nav2,
         track_drive,
+        aruco_localizer,
     ])

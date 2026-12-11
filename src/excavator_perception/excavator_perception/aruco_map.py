@@ -95,6 +95,11 @@ class MarkerMap:
     dictionary: str
     frame_id: str
     markers: dict = field(default_factory=dict)     # id -> MapMarker
+    # True for a file whose positions are made up (the package's example).
+    # A fix from it is a confident pose in the wrong place, so the localizer
+    # refuses to correct AMCL or publish TF from one.
+    placeholder: bool = False
+    marker_size: float | None = None                # the file's default edge, metres
 
     @classmethod
     def from_dict(cls, data):
@@ -118,10 +123,15 @@ class MarkerMap:
             )
         if not markers:
             raise ValueError("marker map has no markers")
+        placeholder = data.get("placeholder", False)
+        if not isinstance(placeholder, bool):
+            raise ValueError(f"placeholder must be true or false, got {placeholder!r}")
         return cls(
             dictionary=str(data.get("dictionary", "DICT_5X5_50")),
             frame_id=str(data.get("frame_id", "map")),
             markers=markers,
+            placeholder=placeholder,
+            marker_size=float(default_size) if default_size is not None else None,
         )
 
     @classmethod
@@ -271,23 +281,36 @@ def _refine_planar(x, y, yaw, obj, img, K, dist, T_base_cam, iterations=20):
     return p, r, J
 
 
+def square_pose_candidates(corners_local, img, K, dist):
+    """Both IPPE poses (T_cam_marker) of one square marker from its 4 pixel corners.
+
+    A small square has two poses that fit its corners almost equally well,
+    mirror images about the line of sight; callers pick with outside knowledge
+    (the floor, or the marker being vertical) rather than trusting the first.
+    """
+    out = []
+    for flags in (cv2.SOLVEPNP_IPPE_SQUARE, cv2.SOLVEPNP_IPPE):
+        n, rvecs, tvecs, _ = cv2.solvePnPGeneric(corners_local, img, K, dist, flags=flags)
+        for r, t in zip(rvecs[:n], tvecs[:n]):
+            # OpenCV 4.5.4 IPPE_SQUARE returns NaN for a marker seen exactly
+            # head-on; fall through to plain IPPE when that happens.
+            if np.all(np.isfinite(r)) and np.all(np.isfinite(t)):
+                out.append(_rt_to_T(r, t))
+        if out:
+            return out
+    return out
+
+
 def _candidates(used, marker_map, obj, img, K, dist):
     """6-DOF T_cam_map candidates: both IPPE solutions for one marker, else one."""
-    out = []
     if len(used) == 1:
-        # IPPE_SQUARE works in marker-local coordinates and returns both
-        # ambiguous solutions; lift each into the map.
+        # IPPE works in marker-local coordinates; lift each solution into the map.
         m = marker_map.markers[used[0]]
         T_marker_map = invert(m.transform())
-        for flags in (cv2.SOLVEPNP_IPPE_SQUARE, cv2.SOLVEPNP_IPPE):
-            n, rvecs, tvecs, _ = cv2.solvePnPGeneric(m.corners_local(), img, K, dist, flags=flags)
-            for r, t in zip(rvecs[:n], tvecs[:n]):
-                # OpenCV 4.5.4 IPPE_SQUARE returns NaN for a marker seen exactly
-                # head-on; fall through to plain IPPE when that happens.
-                if np.all(np.isfinite(r)) and np.all(np.isfinite(t)):
-                    out.append(_rt_to_T(r, t) @ T_marker_map)
-            if out:
-                return out
+        out = [T @ T_marker_map for T in square_pose_candidates(m.corners_local(), img, K, dist)]
+        if out:
+            return out
+    out = []
     ok, r, t = cv2.solvePnP(obj, img, K, dist, flags=_sqpnp_or_iterative())
     if ok and np.all(np.isfinite(r)):
         ok, r, t = cv2.solvePnP(obj, img, K, dist, r, t, True, cv2.SOLVEPNP_ITERATIVE)
