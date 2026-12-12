@@ -15,7 +15,8 @@ costmaps depend on. No RViz needed.
 
 ```bash
 # 1. Camera chain. If this fails, nav2 marks the floor as obstacles and plans nothing.
-ros2 launch excavator_description description.launch.py &   # or any launch that includes it
+ros2 launch excavator_description description.launch.py &   # TF: the camera mount
+ros2 launch excavator_bringup sensors.launch.py &             # the camera: check_floor needs its cloud
 python3 tools/navigation/check_floor.py
 
 # 2. Dry run: the full stack, nothing moves (drive defaults to false).
