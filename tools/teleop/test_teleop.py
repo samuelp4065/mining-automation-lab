@@ -555,7 +555,7 @@ def test_hardware_constants_come_from_excavator_control():
     """The leader teleop once had its own swing range of +/-4000 (400 deg left)."""
     import record_episodes as r
     from excavator_control import arm_config, drive_config
-    assert r.SWING_RANGE == drive_config.SWING_LIMITS_COUNTS == (-4000, 1500)
+    assert r.SWING_RANGE == drive_config.SWING_LIMITS_COUNTS == (-1850, 1900)
     assert r.SWING_MAX_SPEED == drive_config.SWING_MAX_SPEED
     assert r.SWING_ID == drive_config.SWING_ID
     assert r.ROD_SPEED_MM_S == arm_config.DEFAULT_ROD_SPEED_MM_S
@@ -565,8 +565,8 @@ def test_hardware_constants_come_from_excavator_control():
 
 def test_swing_range_may_narrow_never_widen():
     from record_episodes import check_swing_range
-    check_swing_range((-4000, 1500))
+    check_swing_range((-1850, 1900))
     check_swing_range((-1000, 1000))                    # narrower: fine
-    for bad in [(-4000, 4000), (-5000, 1500), (500, 100)]:
+    for bad in [(-4000, 4000), (-5000, 1500), (-1851, 1900), (-1850, 1901), (500, 100)]:
         with pytest.raises(SystemExit):
             check_swing_range(bad)

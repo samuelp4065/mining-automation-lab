@@ -89,7 +89,7 @@ ROD_SPEED_MM_S = arm_config.DEFAULT_ROD_SPEED_MM_S   # position estimate; see ar
 # Swingdrive: LSS bus shared with the tracks (see README "Hardware topology").
 SWING_ID = drive_config.SWING_ID
 SWING_PORT = drive_config.DEFAULT_PORT
-# The only swing range this machine is known to have reached (dig_V2's turn targets).
+# The furthest the cab can turn before the wiring and mounted equipment run out of room.
 # LSS positions count from where the servo was at power-up, so this is relative to
 # that, not to a fixed cab heading. --swing-range may narrow it, never widen it.
 SWING_RANGE = drive_config.SWING_LIMITS_COUNTS       # tenths of a degree; higher = left

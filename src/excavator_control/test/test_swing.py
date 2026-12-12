@@ -19,7 +19,8 @@ def test_limits_are_inclusive():
     assert swing_counts(math.radians(low / 10)) == low
 
 
-@pytest.mark.parametrize("deg", [151, -401, 360])
+# One degree past each limit, and a whole turn.
+@pytest.mark.parametrize("deg", [SWING_LIMITS_COUNTS[1] / 10 + 1, SWING_LIMITS_COUNTS[0] / 10 - 1, 360])
 def test_out_of_range_refused_not_clamped(deg):
     with pytest.raises(ValueError, match="outside"):
         swing_counts(math.radians(deg))

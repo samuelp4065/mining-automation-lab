@@ -26,10 +26,12 @@ SWING_ID = 2
 #: matches swing_joint (+z, counter-clockwise) in the URDF.
 SWING_COUNTS_PER_DEG = 10
 
-#: The two targets dig_V2 turned to (1500 left, -4000 right), the only swing
-#: range this machine is known to have reached. Not measured stops: widen them
-#: only after checking the cab, hoses and wiring clear further out.
-SWING_LIMITS_COUNTS = (-4000, 1500)
+#: Set 2026-12-12: 185 deg right, 190 deg left, the furthest the cab can turn
+#: before the wiring and the equipment mounted on the plate run out of room.
+#: These are physical limits: do not widen them. Like every swing position they
+#: count from the cab's heading at power-up (tools/teleop/README.md), so they
+#: hold only if the machine is powered up with the cab facing forward.
+SWING_LIMITS_COUNTS = (-1850, 1900)
 
 #: dig_V2's setMaxSpeed value, "more realistic for motion".
 SWING_MAX_SPEED = 70

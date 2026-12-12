@@ -22,7 +22,7 @@ network path below is the normal one.
 | 2 | boom | PCA9685 channel 1 (channel 0's pin is dead) | 0..180 (0..100 mm) |
 | 3 | arm | PCA9685 channel 2 | 0..180 |
 | 6 | bucket | PCA9685 channel 3 | 0..180 |
-| 1 | swing | LSS servo id 2 | -4000..1500 (tenths of a degree, higher = left) |
+| 1 | swing | LSS servo id 2 | -1850..1900 (tenths of a degree, higher = left) |
 
 The leader bus answers on ids 1, 2, 3 and 6 (STS3215, 1 Mbaud): boom 2, arm 3,
 bucket 6, swing 1. Those are the defaults. To change which lever drives which
@@ -78,11 +78,12 @@ python3 tools/teleop/record_episodes.py --listen --dry-run
 ```
 
 The actuator channels and limits come from `JOINTS` in `tools/actuators/actuator_teleop.py`.
-The swing range comes from `dig_V2.py`, which used these as its left and right positions.
+The swing range is `drive_config.SWING_LIMITS_COUNTS`: as far as the wiring and the
+equipment on the plate allow each way.
 Pass different servo ids with `--ids` when you calibrate.
 
 **Swing range caution:** LSS positions count from wherever the swingdrive was when it
-powered up, so `-4000..1500` is relative to the cab's heading at power-up, not to a
+powered up, so `-1850..1900` is relative to the cab's heading at power-up, not to a
 fixed heading. Power up with the cab facing forward, or narrow the range with
 `--swing-range=-1000,1000` for your first runs. The swing moves at `--swing-max-speed`
 (default 70, the same as `dig_V2.py`).
