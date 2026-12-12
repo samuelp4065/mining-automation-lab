@@ -426,14 +426,20 @@ def merge_entries(existing, surveyed, dictionary):
     return [entries[i] for i in sorted(entries)]
 
 
-def marker_map_text(entries, dictionary, marker_size, frame_id="map", written=""):
+AMCL_FRAME_NOTE = (
+    "Positions are in the frame of ONE navigation map: the one AMCL was localised",
+    "against while surveying. Re-map and these mean nothing: survey again.",
+)
+
+
+def marker_map_text(entries, dictionary, marker_size, frame_id="map", written="",
+                    source="tools/navigation/aruco_survey.py", frame_note=AMCL_FRAME_NOTE):
     """The YAML aruco_map.MarkerMap.load reads, with a comment per marker."""
     lines = [
-        "# ArUco marker map for aruco_localizer, written by tools/navigation/aruco_survey.py"
+        f"# ArUco marker map for aruco_localizer, written by {source}"
         + (f" on {written}" if written else "") + ".",
         "#",
-        "# Positions are in the frame of ONE navigation map: the one AMCL was localised",
-        "# against while surveying. Re-map and these mean nothing: survey again.",
+        *(f"# {line}" for line in frame_note),
         "#   xyz      centre of the black square, metres (z = height above the floor)",
         "#   yaw_deg  the way the printed face points, degrees CCW from map +x",
         "",

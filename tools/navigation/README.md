@@ -107,6 +107,10 @@ the top of the image just where it is close enough to be trusted on its own.
 
 ### Surveying
 
+A parked machine can survey nearby markers too, by swinging the cab: see
+`tools/mapping/README.md` (sweep map). Its markers are in the sweep map's frame
+until `align_maps.py` carries them into this one.
+
 For each marker, make **two stops**, each 1.0-1.4 m from it and 30-45 deg to one
 side of straight on (for a 15 cm marker; scale the distance with the size).
 Stand still ~3 s at each. Frames taken while the camera moves are ignored, and

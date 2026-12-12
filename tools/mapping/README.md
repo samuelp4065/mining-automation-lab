@@ -73,6 +73,96 @@ about — something that moved into the site since the map was drawn. The
 static map handles known, fixed geometry; the live sensor handles what's
 different right now. That split is what "2.5D" means here in practice.
 
+## Sweep map: one parked spot, the cab turning the camera
+
+`sweep_map.py` maps from where the machine stands, without driving. The camera
+rides on the cab, so the swingdrive turns it. The machine does not move, so
+there is nothing for SLAM to estimate: the parked spot is the map's origin,
+`+x` is the chassis front, and TF gets the camera's angle from the swing encoder.
+
+```bash
+# Stop excavator_teleop and any other launch first: one owner of /dev/ttyUSB0.
+ros2 launch excavator_bringup sweep_mapping.launch.py     # camera, TF, full-circle /scan; drives nothing
+python3 tools/mapping/sweep_map.py --plan                 # list the stops; nothing moves
+python3 tools/mapping/sweep_map.py --size 0.148           # SWINGS THE CAB, then writes ~/maps/sweep/
+```
+
+- **The sweep.** By default it covers 300 deg of swing, centred in
+  `drive_config.SWING_LIMITS_COUNTS`, in 20 deg steps, with 1 s to settle and 3 s
+  recorded at each stop. With the camera's ~69 deg that closes the circle. If the
+  limits are narrower, it uses all of them and says how much stays unknown. It
+  starts at the nearer end and returns the cab to where it started.
+- **Stopping.** Ctrl-C, or a cab that stops short, holds the cab where it is and
+  writes nothing. The files are written before the cab heads back, so a Ctrl-C on
+  the way back loses nothing.
+- **Output** in `~/maps/sweep/`: `map.pgm`/`map.yaml` (for `navigation.launch.py
+  map:=`), `aruco_map.yaml`, and `sweep.yaml` (stops, measured angles, rays, markers).
+  All are rewritten together, because a sweep from another spot is another frame.
+- **Watching it.** `/sweep_map` (OccupancyGrid in `base_footprint`) shows the map
+  building in RViz.
+- **Dry run.** `sweep_mapping.launch.py joint_mode:=simulate` moves nothing, and TF
+  pretends the cab turned. It tests the pipeline, but the map is the same view
+  pasted at every angle.
+
+**What it sees.** Only what slam_toolbox sees: the `/scan` band, 0.60-2.0 m above
+the floor, out to 8 m. Every ray starts from this one spot, so anything behind
+something stays unknown, and a beam that returned nothing clears nothing. The
+grid uses slam_toolbox's counting rule, so walls come out alike in both maps.
+`/scan` covers the full circle only in this launch file
+(`scan_angle_min`/`scan_angle_max`). The usual forward half loses the camera once
+the cab swings past ~50 deg.
+
+**Markers from one spot.** The sweep surveys markers with the same code and gates
+as `tools/navigation/aruco_survey.py`. The two stops a marker needs are two swing
+angles. They check the camera mount and the swing encoder, but they see the marker
+from the same place. So a marker is surveyed only if, from the parked spot, it is:
+- 25-60 deg off head-on
+- within ~2 m (a 15 cm marker must be 60 px across)
+
+On 2026-12-12 a dry run from where the machine was then parked saw markers 0 and 1
+at 4.4-4.7 m, 29-35 px across: too far to survey from there.
+
+## Aligning a sweep map with the slam_toolbox map
+
+AMCL does not make maps: slam_toolbox does, and AMCL then localises on the saved
+map. The marker survey uses that localisation. Markers surveyed in both maps tie
+the sweep map into the big one:
+
+```bash
+# 1. Build the big map (driving), then survey markers on it with AMCL. Include at
+#    least two of the sweep's markers, ideally 3+ spread a few metres apart.
+ros2 launch excavator_bringup nav2_mapping.launch.py        # see tools/navigation/README.md
+ros2 launch excavator_bringup navigation.launch.py
+python3 tools/navigation/aruco_survey.py --size 0.148
+
+# 2. Fit the sweep into it. This reports only and writes nothing...
+python3 tools/mapping/align_maps.py ~/maps/sweep/aruco_map.yaml ~/maps/aruco_map.yaml \
+    --overlay ~/maps/sweep/align.png
+# 3. ...until you ask: add the markers only the sweep saw (old file kept as .bak),
+#    and waypoints saved on the sweep map.
+python3 tools/mapping/align_maps.py ~/maps/sweep/aruco_map.yaml ~/maps/aruco_map.yaml \
+    --out ~/maps/aruco_map.yaml \
+    --waypoints ~/maps/sweep/waypoints.yaml --waypoints-out ~/maps/waypoints.yaml
+```
+
+The transform (x, y, yaw) is fitted to the shared markers' positions; their yaws
+and heights are checks. The two grids stay separate files. The overlay draws the
+sweep's walls in red over the big map, and the walls lining up is the check that
+both surveys could not share a mistake. Nothing is written if:
+
+- fewer than 2 markers are shared, or they are too close together to fix the
+  rotation to 3 deg (about 1 m apart for two markers)
+- a shared marker is more than 15 cm, 6 deg or 8 cm of height from where the fit
+  puts it: it moved, one survey was bad, or two prints share an id
+
+A marker only the sweep saw is carried into the big map only if its estimated
+error there is under 15 cm, half the 0.30 m at which `aruco_localizer` re-seeds
+AMCL. A wrong marker would re-seed AMCL to the wrong place again and again. Error
+grows with distance from the shared markers, so far ones are refused. Survey
+those on the big map instead (`aruco_survey.py --ids N`). Waypoints are goals, not
+references: all of them are carried, with their estimated error, and an existing
+name is never overwritten.
+
 ## Nav2 map format, in case you're debugging by hand
 
 ```
@@ -95,7 +185,10 @@ an image viewer but drives mirrored in nav2.
 python3 -m pytest tools/mapping/ -q
 ```
 
-14 tests, no ROS required. Worth knowing: an earlier version of this file had
+No ROS required. `test_align_maps.py` covers the alignment and every refusal
+above; `test_sweep_map.py` (in excavator_perception) the sweep grid.
+
+For `occupancy_map.py`, worth knowing: an earlier version of this file had
 a real fencepost bug — a 0.5 m border wall came out 2 pixels wide on one side
 and 1 pixel wide on the other, because the two edges of a rectangle were
 located by converting independent corner points through a rounding

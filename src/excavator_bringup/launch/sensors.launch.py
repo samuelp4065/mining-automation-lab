@@ -114,10 +114,11 @@ def generate_launch_description():
             "transform_tolerance": 0.05,
             "min_height": ParameterValue(scan_min_height, value_type=float),
             "max_height": 2.0,
-            # Forward half only. The camera sees ~70 deg of it, and the cab may
-            # be swung up to ~50 deg before its view leaves this window.
-            "angle_min": -1.5708,
-            "angle_max": 1.5708,
+            # Forward half by default. The camera sees ~70 deg of it, and the cab
+            # may be swung up to ~50 deg before its view leaves this window.
+            # sweep_mapping.launch.py widens it to the full circle.
+            "angle_min": ParameterValue(LaunchConfiguration("scan_angle_min"), value_type=float),
+            "angle_max": ParameterValue(LaunchConfiguration("scan_angle_max"), value_type=float),
             "angle_increment": 0.0087,      # 0.5 deg
             "scan_time": 0.033,
             "range_min": 0.50,              # nearer is the machine's own bucket and stick
@@ -149,6 +150,13 @@ def generate_launch_description():
             "scan_range_max", default_value="8.0",
             description="Furthest /scan return, metres. D435i depth noise grows "
                         "with range squared: measured ~23 cm at 7-8 m."),
+        DeclareLaunchArgument(
+            "scan_angle_min", default_value="-1.5708",
+            description="First /scan bearing in base_footprint, radians. The cab "
+                        "turns the camera, so a view swung past ~50 deg leaves the "
+                        "default forward half."),
+        DeclareLaunchArgument("scan_angle_max", default_value="1.5708",
+                              description="Last /scan bearing in base_footprint, radians."),
         realsense,
         gyro_bias,
         imu_filter,
