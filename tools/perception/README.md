@@ -111,3 +111,65 @@ python3 -m pytest tools/perception/ -q
 Nine tests, no camera required — they run on synthetic z16 frames. The parts
 most likely to be wrong (unit conversion, invalid pixels, nearest-surface
 selection) are exactly the parts that need no hardware.
+
+## Is the bucket empty?
+
+`bucket_fill.py` answers that from depth alone. It does not compute where the
+bucket tip is (that needs the camera mount measured and the bucket calibration
+settled). It teaches by example instead: the actuators land in the same place
+for the same command, so the bucket shows up at the same pixels each time.
+
+```bash
+python3 tools/actuators/actuator_teleop.py          # jog until the camera sees the bucket; empty it
+python3 tools/perception/bucket_fill.py teach       # saves bucket_reference.npz with the pose
+python3 tools/perception/bucket_fill.py check --verbose  # EMPTY near 0%; add material, expect LOADED
+python3 tools/actuators/dig_cycle.py --check-fill   # re-digs instead of dumping an empty bucket
+```
+
+Material can only bring a surface *nearer*. A pixel counts once it is 2 cm
+nearer than the empty reference, and 10% of the region makes the bucket LOADED.
+Missing depth (material inside the ~0.3 m minimum range, dust, glare) and
+surfaces that moved *farther* (the arm is not at the taught pose) give UNKNOWN,
+never EMPTY. Teach again whenever the camera mount, swing angle or bucket changes.
+
+## ArUco marker localisation
+
+Markers at surveyed positions give the machine an absolute fix whenever one is
+in view: `excavator_perception/aruco_localizer` turns a camera frame into the
+pose of `base_footprint` in the map, and logs where the other markers are
+relative to the robot.
+
+```bash
+# 1. Print the markers listed in the map file (true size; print at 100%)
+python3 tools/perception/make_aruco_markers.py --out ~/markers
+# 2. Measure the printed black square, survey each marker, edit
+#    src/excavator_perception/config/aruco_map.yaml (instructions inside)
+# 3. Run alongside navigation.launch.py -- it re-seeds AMCL when AMCL is lost
+ros2 run excavator_perception aruco_localizer --ros-args -p correct_amcl:=true -p debug_image:=true
+```
+
+Positions must be in the **navigation map's frame** (the saved slam_toolbox
+map), not a tape-measure origin of your choosing. Park in front of each marker
+with AMCL localised and read its centre off RViz.
+
+What decides accuracy, measured in simulation with 0.5 px corner noise:
+
+| view | position error |
+| ---- | -------------- |
+| 3 markers at ~4 m | ~1-2 cm, 0.2 deg |
+| 1 marker, 1 m, 45 deg off head-on | ~2 cm |
+| 1 marker, head-on, 1.5 m | ~30 cm p95 -- rejected |
+| 1 marker, 15 cm, 2.5 m | mirror flips of metres -- rejected |
+
+A lone marker head-on is the worst case: the robot can orbit around it while
+turning to keep it centred, and the image barely changes. So the localizer
+only trusts a single marker that is >= 60 px across and seen >= 25 deg off
+head-on, and every fix must pass a sigma gate from its own Jacobian. In a
+random-pose simulation over a 6 x 4 m pit, no accepted fix was off by more than
+10 cm. Practical consequences: **put markers in corners, angled in** (two walls
+in one view), make them big (15 cm -> 30 cm doubled usable fixes), and expect
+to see two at once.
+
+Logged rejections say why (`single marker only 45px across`, `seen 8deg off
+head-on`, `reprojection 34px` -- that last one means the map's height/size/yaw
+for that marker is wrong, or the URDF camera mount is).

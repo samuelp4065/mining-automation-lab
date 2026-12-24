@@ -19,9 +19,9 @@ network path below is the normal one.
 
 | Leader servo id | Follows | Driven by | Range |
 |---|---|---|---|
-| 2 | boom | PCA9685 channel 0 | 0..180 (0..100 mm) |
-| 3 | arm | PCA9685 channel 1 | 0..180 |
-| 6 | bucket | PCA9685 channel 2 | 0..180 |
+| 2 | boom | PCA9685 channel 1 (channel 0's pin is dead) | 0..180 (0..100 mm) |
+| 3 | arm | PCA9685 channel 2 | 0..180 |
+| 6 | bucket | PCA9685 channel 3 | 0..180 |
 | 1 | swing | LSS servo id 2 | -4000..1500 (tenths of a degree, higher = left) |
 
 The leader bus answers on ids 1, 2, 3 and 6 (STS3215, 1 Mbaud): boom 2, arm 3,

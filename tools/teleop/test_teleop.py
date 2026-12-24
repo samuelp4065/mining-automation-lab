@@ -10,9 +10,9 @@ import pytest
 
 from leader import (JointCalibration, Unwrapper, calibration_from_sweep,
                     load_calibration, save_calibration, unwrap)
-from record_episodes import (JOINT_NAMES, ActuatorFollower, EpisodeWriter, FakeLSS,
-                             FakePCA, SwingFollower, TeleopSession, fake_calibration)
-from excavator_control.pca9685 import PCAServo
+from record_episodes import (JOINT_NAMES, EpisodeWriter, FakeLSS,
+                             FakePCA, SwingFollower, TeleopSession, fake_calibration,
+                             make_actuator_follower, ROD_SPEED_MM_S)
 
 
 # ---------------------------------------------------------------- calibration math
@@ -103,6 +103,7 @@ class Clock:
 
 
 MID = 2048                                     # leader at mid travel (fake calibration)
+DEG_PER_S = ROD_SPEED_MM_S * 180 / 100         # servo deg/s: 0..180 spans the 100 mm stroke
 LOW, HIGH = 1448, 2648                         # leader at its calibrated ends
 
 
@@ -111,8 +112,7 @@ def make_session(tmp_path, readings, start=90.0, smoothing=1.0, deadband=0.5,
     pca = FakePCA()
     clock = Clock()
     lss = FakeLSS(position=swing_start, clock=clock)
-    followers = {n: ActuatorFollower(PCAServo(pca, ch, min_angle=0, max_angle=180),
-                                     (0, 180), start, deadband)
+    followers = {n: make_actuator_follower(pca, ch, (0, 180), start, deadband)
                  for ch, n in enumerate(JOINT_NAMES[:3])}
     followers["swing"] = SwingFollower(lss, (-4000, 1500), deadband=10, max_speed=70)
     writer = EpisodeWriter(tmp_path, {"task": "test"})
@@ -170,8 +170,8 @@ def test_actuator_estimate_lags_command_at_rated_speed(tmp_path):
     session, _, _, _ = make_session(tmp_path, [[HIGH, MID, MID, MID]], start=90.0)
     session.handle_key("e")
     session.step(0.0)                          # command boom to 180
-    session.step(1.0)                          # one second of travel at 14.4 deg/s
-    assert session.followers["boom"].state() == pytest.approx(104.4)
+    session.step(1.0)                          # one second of travel at the rated speed
+    assert session.followers["boom"].state() == pytest.approx(90.0 + DEG_PER_S)
     assert session.followers["arm"].state() == pytest.approx(90.0)
 
 
@@ -485,3 +485,88 @@ def test_no_record_teleops_but_never_records(tmp_path):
     session.handle_key(" ")
     assert pca.pulses == {}
     assert not list(tmp_path.iterdir())                         # nothing written
+
+
+# --- Follower pulse scale: the travel limits must not rescale the pulse ----------------
+
+def _pulse_rod_mm(us):
+    return (us - 1000.0) / 1000.0 * 100.0          # 1.0 ms = rod in, 2.0 ms = rod out
+
+
+@pytest.mark.parametrize("name, limits", [("boom", (125, 180)), ("arm", (10, 180)),
+                                          ("bucket", (10, 150))])
+def test_real_limits_keep_the_full_stroke_pulse_scale(name, limits):
+    """Regression: main() once built each PCAServo with min/max = the travel limits.
+
+    That stretched the boom's 125..180 over the rod's whole 0..100 mm, so most of the
+    leader's travel drove the boom into its linkage stop and it did not move.
+    """
+    from record_episodes import FakePCA
+    pca = FakePCA()
+    low, high = limits
+    f = make_actuator_follower(pca, 0, limits, start=low, deadband=0.5)
+    for cmd in (low, (low + high) / 2, high):
+        f.command(cmd)
+        assert _pulse_rod_mm(pca.pulses[0]) == pytest.approx(cmd / 180 * 100, abs=0.1)
+    f.command(low)
+    assert _pulse_rod_mm(pca.pulses[0]) >= low / 180 * 100 - 0.1   # never past the linkage stop
+
+
+def test_boom_follows_leader_across_its_whole_travel(tmp_path):
+    """Every 10% of leader boom travel moves the follower, inside 125..180."""
+    from record_episodes import FakePCA, TeleopSession
+    pca = FakePCA()
+    clock = Clock()
+    followers = {"boom": make_actuator_follower(pca, 0, (125, 180), 152.5, 0.5),
+                 "arm": make_actuator_follower(pca, 1, (10, 180), 95.0, 0.5),
+                 "bucket": make_actuator_follower(pca, 2, (10, 150), 80.0, 0.5),
+                 "swing": SwingFollower(FakeLSS(clock=clock), (-4000, 1500), 10, 70)}
+    readings = [[LOW + k * (HIGH - LOW) / 10, MID, MID, MID] for k in range(11)]
+    session = TeleopSession(ScriptedLeader(readings), fake_calibration([1, 2, 3, 4]),
+                            followers, EpisodeWriter(tmp_path, {"task": "t"}), smoothing=1.0)
+    session.handle_key("e")
+    rods = []
+    for k in range(11):
+        session.step(float(k))
+        rods.append(_pulse_rod_mm(pca.pulses[0]))
+    assert all(b > a for a, b in zip(rods, rods[1:]))             # moves at every step
+    assert min(rods) == pytest.approx(125 / 180 * 100, abs=0.2)   # 69.4 mm, the stop
+    assert max(rods) == pytest.approx(100.0, abs=0.2)
+
+
+def test_follower_speed_ignores_travel_limits():
+    from record_episodes import FakePCA
+    f = make_actuator_follower(FakePCA(), 0, (125, 180), start=125, deadband=0.5)
+    f.command(180)
+    f.advance(1.0)
+    assert f.state() == pytest.approx(125 + DEG_PER_S)   # same deg/s on every joint
+
+
+def test_command_outside_limits_refused():
+    from record_episodes import FakePCA
+    f = make_actuator_follower(FakePCA(), 0, (125, 180), start=150, deadband=0.5)
+    with pytest.raises(ValueError):
+        f.command(124)
+
+
+# --- Shared hardware constants ---------------------------------------------------------
+
+def test_hardware_constants_come_from_excavator_control():
+    """The leader teleop once had its own swing range of +/-4000 (400 deg left)."""
+    import record_episodes as r
+    from excavator_control import arm_config, drive_config
+    assert r.SWING_RANGE == drive_config.SWING_LIMITS_COUNTS == (-4000, 1500)
+    assert r.SWING_MAX_SPEED == drive_config.SWING_MAX_SPEED
+    assert r.SWING_ID == drive_config.SWING_ID
+    assert r.ROD_SPEED_MM_S == arm_config.DEFAULT_ROD_SPEED_MM_S
+    assert {n: r.ACTUATORS[n][2] for n in r.ACTUATORS} == \
+        {n: arm_config.JOINTS[n].channel for n in arm_config.JOINTS}
+
+
+def test_swing_range_may_narrow_never_widen():
+    from record_episodes import check_swing_range
+    check_swing_range((-4000, 1500))
+    check_swing_range((-1000, 1000))                    # narrower: fine
+    for bad in [(-4000, 4000), (-5000, 1500), (500, 100)]:
+        with pytest.raises(SystemExit):
+            check_swing_range(bad)

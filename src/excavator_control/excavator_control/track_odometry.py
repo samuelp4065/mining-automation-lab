@@ -33,8 +33,9 @@ from tf2_ros import TransformBroadcaster
 from . import lss
 from . import lss_const as lssc
 from .drive_config import (
-    DEFAULT_PORT, DEFAULT_TRACK_SEPARATION, LEFT_ID, LEFT_SIGN, RIGHT_ID,
-    RIGHT_SIGN, declare_float,
+    DEFAULT_COUNTS_PER_METRE, DEFAULT_MAX_RPM, DEFAULT_PORT, LEFT_ID,
+    LEFT_SIGN, RIGHT_ID, RIGHT_SIGN, TRACK_CALIBRATION_FILE, declare_float, load_counts_per_metre,
+    track_separation,
 )
 
 
@@ -57,8 +58,21 @@ class TrackOdometry(Node):
         rate = declare_float(self, "publish_rate", 20.0)
         # MEASURE both of these on the machine; they set the scale of every
         # distance nav2 believes it has travelled.
-        self.separation = declare_float(self, "track_separation", DEFAULT_TRACK_SEPARATION)
-        self.counts_per_m = declare_float(self, "counts_per_metre", 1000.0)
+        self.separation = declare_float(self, "track_separation", track_separation())
+        calibrated = load_counts_per_metre()
+        self.counts_per_m = declare_float(
+            self, "counts_per_metre",
+            DEFAULT_COUNTS_PER_METRE if calibrated is None else calibrated)
+        if calibrated is None:
+            self.get_logger().warn(
+                f"no {TRACK_CALIBRATION_FILE}: using the placeholder "
+                f"{DEFAULT_COUNTS_PER_METRE} counts/m, so every distance is wrong by an "
+                f"unknown factor. Run tools/mapping/calibrate_track_counts.py")
+        # LSS positions are tenths of a degree, so a track at max_rpm turns max_rpm * 60 counts/s.
+        # Twice that is the fastest an honest reading can change.
+        self.max_counts_per_s = declare_float(self, "max_counts_per_s", 2.0 * DEFAULT_MAX_RPM * 60.0)
+        self.rejected = 0        # total, for the log
+        self.bad_streak = 0      # in a row, to spot a real jump
 
         lss.initBus(port, lssc.LSS_DefaultBaud)
         self.left = lss.LSS(LEFT_ID)
@@ -115,6 +129,31 @@ class TrackOdometry(Node):
             self.last_time = now
             return
 
+        dt = (now - self.last_time).nanoseconds * 1e-9
+        if dt <= 0.0:
+            return
+
+        # A garbled reply on the shared bus reads as a jump of thousands of
+        # counts. Integrated, that is metres of travel that never happened, and
+        # as a velocity it is worse: the EKF fuses vx and integrates every spike
+        # again. Drop samples faster than the tracks can turn, keeping the last
+        # good baseline. Several in a row means the encoder really did jump
+        # (a servo reset), so re-baseline then rather than reject forever.
+        fastest = max(abs(left - self.last_left), abs(right - self.last_right)) / dt
+        if fastest > self.max_counts_per_s:
+            self.rejected += 1
+            self.bad_streak += 1
+            self.get_logger().warn(
+                f"dropped encoder sample at {fastest:.0f} counts/s "
+                f"(limit {self.max_counts_per_s:.0f}); {self.rejected} so far",
+                throttle_duration_sec=2.0)
+            if self.bad_streak >= 3:
+                self.last_left, self.last_right = left, right
+                self.last_time = now
+                self.bad_streak = 0
+            return
+        self.bad_streak = 0
+
         # Apply the same mirroring motor_node uses when commanding, so a
         # forward command integrates as forward travel. LEFT is the mirrored
         # servo (see drive_config); getting this backwards makes the machine
@@ -122,11 +161,7 @@ class TrackOdometry(Node):
         d_left = LEFT_SIGN * (left - self.last_left) / self.counts_per_m
         d_right = RIGHT_SIGN * (right - self.last_right) / self.counts_per_m
         self.last_left, self.last_right = left, right
-
-        dt = (now - self.last_time).nanoseconds * 1e-9
         self.last_time = now
-        if dt <= 0.0:
-            return
 
         d_centre = (d_left + d_right) / 2.0
         d_yaw = (d_right - d_left) / self.separation   # the slip-prone term

@@ -8,7 +8,8 @@ went somewhere else, and nav2 trusts the report.
 import pytest
 
 from excavator_control.drive_config import (
-    LEFT_SIGN, RIGHT_SIGN, scale_to_max_rpm, twist_to_track_speeds,
+    DEFAULT_TRACK_SEPARATION, LEFT_SIGN, RIGHT_SIGN, load_counts_per_metre, scale_to_max_rpm,
+    DEFAULT_RPM_PER_MPS, rpm_per_mps, track_separation, twist_to_track_speeds,
 )
 
 SEP = 0.36
@@ -216,3 +217,43 @@ def test_spin_keys_still_counter_rotate():
 def test_stop_keys_are_zero():
     assert MOVE_BINDINGS["k"] == (0.0, 0.0)
     assert MOVE_BINDINGS[" "] == (0.0, 0.0)
+
+
+def test_counts_per_metre_missing_file_means_uncalibrated(tmp_path):
+    assert load_counts_per_metre(tmp_path / "absent.json") is None
+
+
+def test_counts_per_metre_reads_the_recorded_value(tmp_path):
+    path = tmp_path / "cal.json"
+    path.write_text('{"trials": [], "counts_per_metre": 21950.5}')
+    assert load_counts_per_metre(path) == 21950.5
+
+
+def test_counts_per_metre_corrupt_file_raises(tmp_path):
+    """Falling back to the placeholder here would scale every distance wrong, silently."""
+    path = tmp_path / "cal.json"
+    path.write_text('{"trials": [')
+    with pytest.raises(ValueError):
+        load_counts_per_metre(path)
+
+
+def test_track_separation_falls_back_until_spin_calibrated(tmp_path):
+    """A straight-only calibration file must not break the separation lookup."""
+    path = tmp_path / "cal.json"
+    path.write_text('{"trials": [], "counts_per_metre": 15488.0}')
+    assert track_separation(path) == DEFAULT_TRACK_SEPARATION
+    assert track_separation(tmp_path / "absent.json") == DEFAULT_TRACK_SEPARATION
+
+
+def test_track_separation_reads_the_spin_calibration(tmp_path):
+    path = tmp_path / "cal.json"
+    path.write_text('{"counts_per_metre": 15488.0, "track_separation": 0.537}')
+    assert track_separation(path) == 0.537
+
+
+def test_rpm_per_mps_follows_counts_per_metre(tmp_path):
+    """3600 counts per revolution: 15480 counts/m is 4.3 rev/m, so 258 rpm for 1 m/s."""
+    path = tmp_path / "cal.json"
+    path.write_text('{"counts_per_metre": 15480.0}')
+    assert rpm_per_mps(path) == pytest.approx(258.0)
+    assert rpm_per_mps(tmp_path / "absent.json") == DEFAULT_RPM_PER_MPS

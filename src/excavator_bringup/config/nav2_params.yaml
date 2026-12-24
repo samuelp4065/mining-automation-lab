@@ -155,11 +155,18 @@ controller_server:
       debug_trajectory_details: True
       min_vel_x: 0.0
       min_vel_y: 0.0
-      max_vel_x: 0.26
+      # Speed limits match motor_node at max_rpm:=30, with the calibrated
+      # 258 rpm per m/s and 0.537 m effective track separation:
+      #   forward  30 / 258           = 0.116 m/s
+      #   spin     2 * 0.116 / 0.537  = 0.43 rad/s
+      # Asking for more than the machine does makes DWB plan arcs the tracks
+      # cannot follow, and the progress checker then aborts as "stuck".
+      # Raise these together with max_rpm, never on their own.
+      max_vel_x: 0.11
       max_vel_y: 0.0
-      max_vel_theta: 1.0
+      max_vel_theta: 0.4
       min_speed_xy: 0.0
-      max_speed_xy: 0.26
+      max_speed_xy: 0.11
       min_speed_theta: 0.0
       # Add high threshold velocity for turtlebot 3 issue.
       # https://github.com/ROBOTIS-GIT/turtlebot3_simulations/issues/75
@@ -375,7 +382,7 @@ behavior_server:
     transform_tolerance: 0.1
     use_sim_time: true
     simulate_ahead_time: 2.0
-    max_rotational_vel: 1.0
+    max_rotational_vel: 0.4
     min_rotational_vel: 0.4
     rotational_acc_lim: 3.2
 
@@ -400,8 +407,8 @@ velocity_smoother:
     smoothing_frequency: 20.0
     scale_velocities: False
     feedback: "OPEN_LOOP"
-    max_velocity: [0.26, 0.0, 1.0]
-    min_velocity: [-0.26, 0.0, -1.0]
+    max_velocity: [0.11, 0.0, 0.4]       # see FollowPath's speed limits
+    min_velocity: [-0.11, 0.0, -0.4]
     max_accel: [2.5, 0.0, 3.2]
     max_decel: [-2.5, 0.0, -3.2]
     odom_topic: "odom"
